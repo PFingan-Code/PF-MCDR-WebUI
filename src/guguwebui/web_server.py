@@ -28,7 +28,8 @@ from guguwebui.dependencies.auth import (get_current_admin, get_current_user,
                                          is_super_admin_user)
 from guguwebui.panel_merge.proxy import ApiProxyDispatchMiddleware
 from guguwebui.panel_merge.routes import router as panel_merge_router
-from guguwebui.PIM import initialize_pim
+from guguwebui.PIM import create_gateway
+from guguwebui.services.pim_bootstrap import PimBootstrap
 from guguwebui.routers.audit_router import router as audit_router
 from guguwebui.routers.backup_router import router as backup_router
 from guguwebui.routers.chat_router import router as chat_router
@@ -259,44 +260,28 @@ def init_app(server_instance):
     except Exception as e:
         server_instance.logger.error(f"服务器状态监控初始化失败: {e}")
 
-    # 初始化PIM模块
+    # 只读网关与宿主安装入口独立于旧仓库和写入路径。
+    init_pim(app, server_instance)
+    app.state.plugin_service = PluginService(
+        server_instance,
+        config_service=app.state.config_service,
+        gateway=app.state.pim_gateway,
+        pim_bootstrap=app.state.pim_bootstrap,
+    )
+
+    # 后台预热已登记仓库缓存；统一经 PIM v2 网关，不阻塞启动。
     try:
-        server_instance.logger.debug("正在初始化内置PIM模块...")
-        pim_helper, plugin_installer = initialize_pim(server_instance)
-        # 将初始化后的PIM实例存储到app.state中，供API调用
-        app.state.pim_helper = pim_helper
-        app.state.plugin_installer = plugin_installer
-
-        # 初始化插件服务
-        app.state.plugin_service = PluginService(
-            server_instance, pim_helper, plugin_installer
-        )
-
-        # 注入服务依赖
-        app.state.auth_service.config_service = app.state.config_service
-        app.state.plugin_service.config_service = app.state.config_service
-        app.state.server_service.config_service = app.state.config_service
-
-        if pim_helper and plugin_installer:
-            server_instance.logger.info("内置PIM模块初始化成功")
-        else:
-            server_instance.logger.warning(
-                "内置PIM模块初始化部分失败，某些功能可能不可用"
-            )
-
-        # 在后台线程预热插件仓库缓存（P3：避免阻塞 MCDR 插件加载/服务启动流程）
+        import threading
         from .utils.file_util import check_repository_cache
-
-        try:
-            import threading
-
-            threading.Thread(
-                target=check_repository_cache, args=(server_instance,), daemon=True
-            ).start()
-        except Exception as e:
-            server_instance.logger.error(f"启动仓库缓存预热线程失败: {e}")
+        threading.Thread(
+            target=check_repository_cache,
+            args=(server_instance, app.state.pim_gateway),
+            daemon=True,
+        ).start()
     except Exception as e:
-        server_instance.logger.error(f"内置PIM模块初始化失败: {e}")
+        server_instance.logger.error(f"启动仓库缓存预热线程失败: {e}")
+    app.state.auth_service.config_service = app.state.config_service
+    app.state.server_service.config_service = app.state.config_service
 
     if log_capture_compat_mode:
         server_instance.logger.info("WebUI 日志捕获兼容模式已启用，将通过读取日志文件获取日志")
@@ -304,7 +289,13 @@ def init_app(server_instance):
         server_instance.logger.debug("WebUI 日志捕获器已初始化，将直接从 MCDR 捕获日志")
 
 
-# check_repository_cache 函数已移至 utils.py
+def init_pim(application, server):
+    previous = getattr(application.state, "pim_gateway", None)
+    if previous is not None:
+        previous.close()
+    gateway = create_gateway(server)
+    application.state.pim_gateway = gateway
+    application.state.pim_bootstrap = PimBootstrap(server, gateway)
 
 
 # 事件处理函数

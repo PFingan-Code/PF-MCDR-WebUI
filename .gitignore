@@ -4,6 +4,7 @@
 .kiro/
 .freebuff
 *.mdc
+.pinrten
 
 # MCDR
 *.mcdr

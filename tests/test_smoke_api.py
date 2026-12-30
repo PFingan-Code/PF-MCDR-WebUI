@@ -80,10 +80,10 @@ def client():
                 {"id": "demo_plugin", "name": "Demo", "version": "1.0", "status": "unloaded"},
             ]
 
-        def toggle_plugin(self, plugin_id, enabled):
+        def toggle_plugin(self, plugin_id, enabled, admin=None, server_id="local"):
             return {"status": "success", "message": f"plugin {plugin_id} toggled"}
 
-        def get_task_status(self, task_id):
+        def get_task_status(self, task_id=None, plugin_id=None, admin=None, server_id="local"):
             return None
 
     class _PipService:
@@ -265,9 +265,12 @@ def test_smoke_local_plugins_list_and_toggle(client):
     plugins = _unwrap(resp)["plugins"]
     assert any(p["id"] == "guguwebui" for p in plugins)
 
+    # 旧启停接口恢复直接操作语义，返回统一成功外壳。
     resp = client.put("/api/plugins/demo_plugin/enabled", json={"enabled": True})
     assert resp.status_code == 200
-    assert resp.json()["message"]
+    body = resp.json()
+    assert body["status"] == "success"
+    assert body["message"] == "plugin demo_plugin toggled"
 
 
 def test_smoke_pip_task_lifecycle(client):

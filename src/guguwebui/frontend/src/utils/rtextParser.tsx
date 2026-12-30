@@ -183,7 +183,7 @@ function handleHoverEvent(
   const { action, value } = hoverEvent
 
   switch (action) {
-    case 'show_text':
+    case 'show_text': {
       let text = ''
       if (typeof value === 'string') {
         text = value
@@ -205,6 +205,7 @@ function handleHoverEvent(
         title: text,
         'data-hover-content': text
       }
+    }
     case 'show_item':
       return {
         title: `物品: ${JSON.stringify(value)}`

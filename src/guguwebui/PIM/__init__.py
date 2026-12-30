@@ -1,25 +1,25 @@
-from .pim_helper import PIMHelper
-from .pim_helper.installer import PluginInstaller
-from .pim_helper.models import PluginData, ReleaseData
-from .pim_helper.registry import MetaRegistry
-from .pim_helper.tasks import TaskManager
+"""WebUI 装配入口；本文件不进入外部插件包。"""
+
+from .pim_helper.connections import (
+    ConnectionHandle,
+    ConnectionState,
+    PimConnectionError,
+    PimConnectionManager,
+    PimUnavailableError,
+    StaleConnectionError,
+)
+from .pim_helper.gateway import PimGateway
+from .pim_helper.service import PimService, state_root
 
 
-# 统一导出接口
-def create_installer(server):
-    return PIMHelper(server).installer
-
-
-def initialize_pim(server):
-    helper = PIMHelper(server)
-    return helper, helper.installer
+def create_gateway(server, embedded_factory=None) -> PimGateway:
+    if embedded_factory is None:
+        root = state_root(server)
+        embedded_factory = lambda: PimService(server, root=root)
+    return PimGateway(PimConnectionManager(server, embedded_factory))
 
 
 __all__ = [
-    'PIMHelper',
-    'PluginInstaller',
-    'MetaRegistry',
-    'TaskManager',
-    'create_installer',
-    'initialize_pim'
+    "ConnectionHandle", "ConnectionState", "PimConnectionError", "PimConnectionManager",
+    "PimGateway", "PimService", "PimUnavailableError", "StaleConnectionError", "create_gateway",
 ]

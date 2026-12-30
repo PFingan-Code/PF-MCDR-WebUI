@@ -34,11 +34,12 @@ jobs:
       working-directory: src/guguwebui/frontend
       run: pnpm typecheck
 
-    - name: Run frontend unit tests (format / online members)
+    - name: Run frontend tests (format / online members / PIM)
       working-directory: src/guguwebui/frontend
       run: |
         pnpm test:format
         pnpm test:online-members
+        pnpm test:pim
 
     - name: Setup Python
       uses: actions/setup-python@v5
@@ -73,16 +74,19 @@ jobs:
     - name: Package src directory
       run: |
         cd src
-        # 排除旧版前端资源与代码，仅打包构建产物与后端
+        # 排除旧版前端资源、旧 PIM 实现与缓存，仅打包构建产物与后端
         zip -r ../guguweb_beta.mcdr . \
+          -x "*/__pycache__/*" \
+          -x "*.pyc" \
           -x "guguwebui/css*" \
           -x "guguwebui/frontend*" \
           -x "guguwebui/js*" \
           -x "guguwebui/lang*" \
+          -x "guguwebui/PIM_legacy*" \
           -x "guguwebui/src*" \
           -x "guguwebui/templates*"
         cd ..
-        echo "Packaged src contents into guguweb_beta.mcdr (old frontend dirs excluded)"
+        echo "Packaged src contents into guguweb_beta.mcdr (old frontend dirs and PIM_legacy excluded)"
         python - <<'PY'
         import zipfile
 
@@ -98,6 +102,7 @@ jobs:
             )
         print("Required custom assets verified in package")
         PY
+        python -I scripts/pim_manifest.py --check-package guguweb_beta.mcdr
         mkdir -p build
         cp guguweb_beta.mcdr build/
         echo "Copied guguweb_beta.mcdr to build directory"

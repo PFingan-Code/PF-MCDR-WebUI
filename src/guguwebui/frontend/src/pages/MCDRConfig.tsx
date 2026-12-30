@@ -128,6 +128,7 @@ const MCDRConfig: React.FC = () => {
       // 取消所有进行中的请求
       abortController.abort();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadData = async (signal?: AbortSignal) => {

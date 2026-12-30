@@ -91,35 +91,77 @@ def test_paginated_routes_use_page_envelope():
 def test_json_routes_declare_response_model():
     """抽查其余 JSON 数据端点也已声明统一外壳（防再次出现无契约裸端点）。"""
     app = _build_app()
-    for path in (
-        "/api/plugins/{plugin_id}/versions",
-        "/api/plugins/{plugin_id}/install",
-        "/api/pip/packages",
-        "/api/pip/tasks",
-        "/api/server/status",
-        "/api/server/logs",
-        "/api/server/controls",
-        "/api/server/commands",
-        "/api/monitor/overview",
-        "/api/config-files",
-        "/api/web-config",
-        "/api/custom-assets/{kind}",
-        "/api/players",
-        "/api/players/bans",
-        "/api/players/stats/overview",
-        "/api/players/stats/online-history",
-        "/api/players/stats/daily",
-        "/api/players/stats/players",
-        "/api/chat/verifications/{code}",
-        "/api/servers",
-        "/api/pairing/status",
-        "/api/mods",
-        "/api/mods/settings",
-        "/api/plugins/web-pages",
-        "/api/i18n/languages",
-    ):
-        model = _model_for(app, "GET" if not path.endswith(("/install", "/tasks", "/commands", "/controls")) else "POST", path)
-        assert model is ApiSuccessEnvelope, f"{path} 缺少 ApiSuccessEnvelope response_model"
+    checks = [
+        ("GET", "/api/plugins"),
+        ("GET", "/api/plugins/online"),
+        ("GET", "/api/plugins/{plugin_id}/repository"),
+        ("POST", "/api/plugins/{plugin_id}/repository"),
+        ("DELETE", "/api/plugins/{plugin_id}/repository"),
+        ("GET", "/api/plugins/{plugin_id}/versions"),
+        ("POST", "/api/plugins/{plugin_id}/install"),
+        ("POST", "/api/plugins/{plugin_id}/update"),
+        ("POST", "/api/plugins/{plugin_id}/uninstall"),
+        ("PUT", "/api/plugins/{plugin_id}/enabled"),
+        ("POST", "/api/plugins/{plugin_id}/reload"),
+        ("GET", "/api/plugins/{plugin_id}/config-files"),
+        ("GET", "/api/pip/packages"),
+        ("POST", "/api/pip/tasks"),
+        ("GET", "/api/server/status"),
+        ("GET", "/api/server/logs"),
+        ("POST", "/api/server/controls"),
+        ("POST", "/api/server/commands"),
+        ("GET", "/api/monitor/overview"),
+        ("GET", "/api/config-files"),
+        ("GET", "/api/web-config"),
+        ("GET", "/api/custom-assets/{kind}"),
+        ("GET", "/api/players"),
+        ("GET", "/api/players/bans"),
+        ("GET", "/api/players/stats/overview"),
+        ("GET", "/api/players/stats/online-history"),
+        ("GET", "/api/players/stats/daily"),
+        ("GET", "/api/players/stats/players"),
+        ("GET", "/api/chat/verifications/{code}"),
+        ("GET", "/api/servers"),
+        ("GET", "/api/pairing/status"),
+        ("GET", "/api/mods"),
+        ("GET", "/api/mods/settings"),
+        ("GET", "/api/plugins/web-pages"),
+        ("GET", "/api/i18n/languages"),
+        ("GET", "/api/pim/status"),
+        ("GET", "/api/pim/tasks/{task_id}"),
+        ("POST", "/api/pim/bootstrap"),
+    ]
+    for method, path in checks:
+        model = _model_for(app, method, path)
+        assert model is ApiSuccessEnvelope, f"{method} {path} 缺少 ApiSuccessEnvelope response_model"
+    removed = [
+        ("GET", "/api/pim/inventory"),
+        ("GET", "/api/pim/v2/status"),
+        ("GET", "/api/pim/v2/inventory"),
+        ("GET", "/api/pim/v2/repositories"),
+        ("POST", "/api/pim/v2/plans"),
+        ("GET", "/api/pim/v2/plans/{plan_id}"),
+        ("POST", "/api/pim/v2/plans/{plan_id}/apply"),
+        ("GET", "/api/pim/v2/tasks/{task_id}"),
+        ("POST", "/api/pim/v2/tasks/{task_id}/cancel"),
+        ("GET", "/api/pim/v2/tasks/{task_id}/events"),
+        ("GET", "/api/pim/v2/history"),
+        ("GET", "/api/pim/v2/recovery"),
+        ("POST", "/api/pim/v2/recovery/resolve"),
+        ("GET", "/api/pim/v2/authorizations"),
+        ("GET", "/api/pim/v2/protection"),
+        ("GET", "/api/pim/v2/legacy-import"),
+        ("POST", "/api/pim/v2/legacy-import/apply"),
+        ("POST", "/api/pim/v2/external/update"),
+        ("POST", "/api/pim/v2/external/disable"),
+        ("POST", "/api/pim/v2/bootstrap"),
+    ]
+    for method, path in removed:
+        try:
+            _model_for(app, method, path)
+        except AssertionError:
+            continue
+        raise AssertionError(f"{method} {path} 仍暴露在 HTTP 面")
 
 
 def test_error_body_envelope_shape_on_real_app():

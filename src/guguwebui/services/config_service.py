@@ -126,6 +126,26 @@ class ConfigService:
         except Exception:
             pass
 
+        repository_sources = []
+        try:
+            from guguwebui.PIM.pim_helper.repositories import repository_entries
+            repository_sources = [
+                {
+                    "repo_id": entry["repo_id"],
+                    "name": entry["display_name"],
+                    "name_key": (
+                        "official" if entry.get("is_official")
+                        else ("loose_repo" if entry.get("is_loose") else "custom")
+                    ),
+                    "is_official": bool(entry.get("is_official")),
+                    "is_loose": bool(entry.get("is_loose")),
+                    "allow_install": bool(entry.get("allow_install", True)),
+                }
+                for entry in repository_entries(config)
+            ]
+        except Exception:
+            repository_sources = []
+
         return {
             "host": config["host"],
             "port": config["port"],
@@ -154,6 +174,7 @@ class ConfigService:
             ),
             "pf_plugin_catalogue_url": PF_PLUGIN_CATALOGUE_URL,
             "repositories": config.get("repositories", []),
+            "repository_sources": repository_sources,
             "ssl_enabled": config.get("ssl_enabled", False),
             "ssl_certfile": config.get("ssl_certfile", ""),
             "ssl_keyfile": config.get("ssl_keyfile", ""),

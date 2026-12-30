@@ -39,7 +39,6 @@
     },
     "common": {
         "notice_loading": "加载中...",
-        "copyright": "",
         "checking_login": "正在检测登录状态...",
         "unknown": "未知",
         "save_success": "保存成功",
@@ -137,6 +136,27 @@
             "page_not_found": "未找到插件网页注册信息",
             "load_page_failed": "加载插件网页出错"
         },
+        "origin": {
+            "verified": "已验证",
+            "bound": "手动绑定",
+            "inferred": "自动推断",
+            "unknown": "来源未知",
+            "bind": "绑定来源",
+            "unbind": "解除绑定",
+            "modal_title": "绑定插件来源 - {{pluginId}}",
+            "current_status": "当前来源状态",
+            "tip": "绑定仅影响来源显示与更新检查来源，安装和更新仍经 PIM 预览与校验执行。",
+            "select_source": "选择已登记来源",
+            "no_sources": "当前没有可用的已登记来源",
+            "load_sources_failed": "加载已登记来源失败",
+            "confirm_bind": "确认绑定",
+            "bind_success": "已绑定插件 {{pluginId}} 的来源",
+            "bind_failed": "绑定插件来源失败",
+            "bind_failed_prefix": "绑定插件来源失败: {{message}}",
+            "unbind_success": "已解除插件 {{pluginId}} 的来源绑定",
+            "unbind_failed": "解除插件来源绑定失败",
+            "unbind_failed_prefix": "解除插件来源绑定失败: {{message}}"
+        },
         "config_modal": {
             "title": "插件配置",
             "available_configs": "可用配置文件",
@@ -193,6 +213,11 @@
         }
     },
     "page": {
+        "404": {
+            "title": "404 - 页面未找到",
+            "description": "很抱歉，您访问的页面不存在或失效。",
+            "back_home": "返回首页"
+        },
         "index": {
             "start": "启动",
             "restart": "重启",
@@ -473,11 +498,6 @@
             "group_disk": "磁盘",
             "group_load": "系统负载",
             "group_network": "网络"
-        },
-        "404": {
-            "title": "404 - 页面未找到",
-            "description": "很抱歉，您访问的页面不存在或失效。",
-            "back_home": "返回首页"
         },
         "chat": {
             "header_title": "服务器聊天页",
@@ -864,7 +884,14 @@
                 "title": "PIM独立插件配置",
                 "install_title": "将PIM安装到独立插件",
                 "installed_tip": "PIM已作为独立插件安装。您可以在插件管理页面中查看和管理它。",
-                "desc": "将WebUI的插件安装管理器（PIM）作为独立插件运行，以为其它插件提供安装支持，如果您不知道它是干什么的，请不要安装。"
+                "desc": "将WebUI的插件安装管理器（PIM）作为独立插件运行，以为其它插件提供安装支持，如果您不知道它是干什么的，请不要安装。",
+                "provider_line": "当前使用{{provider}}",
+                "provider_embedded": "内置 PIM",
+                "provider_external": "外部 PIM",
+                "external_version": "外部版本 {{version}}",
+                "bundle_version": "随包版本 {{version}}",
+                "recovery_required_tip": "存在待处理的人工恢复项，请先处理后再执行插件变更。",
+                "read_only_tip": "当前 PIM 处于只读状态，请检查外部插件版本或连接状态。"
             },
             "totp": {
                 "title": "两步验证",

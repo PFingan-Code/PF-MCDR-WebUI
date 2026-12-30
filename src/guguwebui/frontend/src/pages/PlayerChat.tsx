@@ -154,6 +154,7 @@ const PlayerChat: React.FC = () => {
       }
     }
     checkLogin()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Auto scroll to bottom when new messages arrive
@@ -206,6 +207,7 @@ const PlayerChat: React.FC = () => {
     } finally {
       newMessagesFetchingRef.current = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn, currentPlayer])
 
   const fetchServerStatus = useCallback(async () => {

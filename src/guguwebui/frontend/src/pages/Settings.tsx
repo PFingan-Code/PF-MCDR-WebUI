@@ -94,6 +94,14 @@ const Settings: React.FC = () => {
   const [showAiKey, setShowAiKey] = useState(false)
   const [validatingAiKey, setValidatingAiKey] = useState(false)
   const [pimStatus, setPimStatus] = useState<'installed' | 'not_installed' | 'installing' | 'loading'>('loading')
+  const [pimInfo, setPimInfo] = useState<{
+    provider?: string | null
+    health?: string | null
+    reason_code?: string | null
+    external_version?: string | null
+    bundle_version?: string | null
+    recovery_required?: boolean | null
+  } | null>(null)
   const [newRepo, setNewRepo] = useState<Repository>({ name: '', url: '' })
   const [newIcp, setNewIcp] = useState({ icp: '', url: '' })
   const [newSlave, setNewSlave] = useState<PanelSlave>({
@@ -251,9 +259,26 @@ const Settings: React.FC = () => {
   const fetchPimStatus = useCallback(async (signal?: AbortSignal) => {
     try {
       const resp = await api.get('/pim/status', { signal })
-      const data = unwrapData<{ pim_status?: string; message?: string } | null>(resp, null)
+      const data = unwrapData<{
+        pim_status?: string
+        message?: string
+        provider?: string | null
+        health?: string | null
+        reason_code?: string | null
+        external_version?: string | null
+        bundle_version?: string | null
+        recovery_required?: boolean | null
+      } | null>(resp, null)
       if (data && data.pim_status) {
         setPimStatus(data.pim_status as 'installed' | 'not_installed' | 'installing' | 'loading')
+        setPimInfo({
+          provider: data.provider ?? null,
+          health: data.health ?? null,
+          reason_code: data.reason_code ?? null,
+          external_version: data.external_version ?? null,
+          bundle_version: data.bundle_version ?? null,
+          recovery_required: data.recovery_required ?? null
+        })
       } else {
         setPimStatus('not_installed')
         console.error('Failed to fetch PIM status:', data?.message)
@@ -515,6 +540,7 @@ const Settings: React.FC = () => {
       const body = resp.data as { message?: string } | undefined
       showNotification(t('page.settings.msg.pim_install_success') + (body?.message ? `: ${body.message}` : ''), 'success')
       setPimStatus('installed')
+      void fetchPimStatus()
     } catch (error: unknown) {
       const meta = getErrorMeta(error)
       showNotification(t('page.settings.msg.pim_install_error_prefix') + (meta.message || ''), 'error')
@@ -2115,6 +2141,28 @@ const Settings: React.FC = () => {
             <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-100 dark:border-emerald-900/20 rounded-2xl flex gap-3">
               <CheckCircle className="w-5 h-5 text-emerald-500 shrink-0" />
               <p className="text-xs text-emerald-700 dark:text-emerald-300">{t('page.settings.pim.installed_tip')}</p>
+            </div>
+          )}
+
+          {pimInfo && pimInfo.provider && (
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl space-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <p className="font-semibold text-slate-800 dark:text-slate-100">
+                {t('page.settings.pim.provider_line', {
+                  provider: t(`page.settings.pim.provider_${pimInfo.provider === 'external' ? 'external' : 'embedded'}`)
+                })}
+                {pimInfo.external_version ? ` · ${t('page.settings.pim.external_version', { version: pimInfo.external_version })}` : ''}
+                {pimInfo.bundle_version ? ` · ${t('page.settings.pim.bundle_version', { version: pimInfo.bundle_version })}` : ''}
+              </p>
+              {pimInfo.recovery_required === true && (
+                <p className="text-rose-600 dark:text-rose-400 font-medium">
+                  {t('page.settings.pim.recovery_required_tip')}
+                </p>
+              )}
+              {pimInfo.health === 'read_only' && (
+                <p className="text-amber-600 dark:text-amber-400 font-medium">
+                  {t('page.settings.pim.read_only_tip')}
+                </p>
+              )}
             </div>
           )}
         </motion.div>

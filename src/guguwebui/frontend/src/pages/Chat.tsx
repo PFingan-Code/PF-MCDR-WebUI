@@ -61,6 +61,7 @@ const Chat: React.FC = () => {
   // Initialize
   useEffect(() => {
     fetchInitialMessages()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Auto scroll logic

@@ -236,10 +236,9 @@ const Terminal: React.FC = () => {
       abortMap.clear()
       analyzingKeys.clear()
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
 
   // Initial Load
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     // 创建 AbortController 用于取消请求
     const abortController = new AbortController()
@@ -269,7 +268,6 @@ const Terminal: React.FC = () => {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto refresh timer (separate effect to handle autoRefresh state properly)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!autoRefresh) return
     if (!initialLoadComplete) return // Wait for initial load to complete

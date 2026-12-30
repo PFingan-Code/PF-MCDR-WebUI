@@ -5,10 +5,11 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 
 from guguwebui.dependencies.auth import (get_current_admin, get_current_user,
                                          get_current_user_or_chat_session)
+from guguwebui.PIM.pim_helper.contract import REPO_ID_PATTERN, SAFE_NAME_PATTERN
 from guguwebui.services.operation_audit_service import record_operation
 from guguwebui.structures import BusinessException
 from guguwebui.structures.envelope import ApiSuccessEnvelope, success
@@ -20,14 +21,43 @@ router = APIRouter()
 class PluginEnabledRequest(BaseModel):
     """启用/禁用插件（加载/卸载）"""
 
-    enabled: bool
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
 
 
 class PimVersionRequest(BaseModel):
     """PIM 安装/更新请求（目标版本可选，缺省取最新）"""
 
+    model_config = ConfigDict(extra="forbid")
     version: Optional[str] = None
+    repo_id: Optional[str] = None
     repo_url: Optional[str] = None
+
+
+class PluginRepositoryBindRequest(BaseModel):
+    """手动绑定插件来源：repo_id 或旧风格 repo_url/name 三选一。"""
+
+    model_config = ConfigDict(extra="forbid")
+    repo_id: Optional[StrictStr] = None
+    repo_url: Optional[StrictStr] = None
+    name: Optional[StrictStr] = None
+
+
+class EmptyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _request_server(request: Request, allowed=()):
+    keys = request.query_params
+    if set(keys) - set(allowed) - {'serverId'} or any(len(keys.getlist(key)) != 1 for key in keys):
+        raise BusinessException('未知或重复的查询参数', 422, code='invalid_query')
+    server_id = (request.headers.get('X-Target-Server') or '').strip()
+    if not server_id:
+        server_id = (keys.get('serverId') or '').strip()
+    server_id = server_id or 'local'
+    if not SAFE_NAME_PATTERN.fullmatch(server_id):
+        raise BusinessException('无效的服务器标识', 422, code='invalid_query')
+    return server_id
 
 
 def _resolve_plugin_icon_path(entry: object) -> tuple[Path, str] | None:
@@ -67,7 +97,8 @@ async def get_plugins(
     _user: dict = Depends(get_current_user),
 ):
     """返回全部插件元数据（data.plugins）；单项查询请用 GET /plugins/{plugin_id}。"""
-    plugins = request.app.state.plugin_service.get_plugins_list()
+    _request_server(request, ())
+    plugins = await asyncio.to_thread(request.app.state.plugin_service.get_plugins_list)
     return success({"plugins": plugins})
 
 
@@ -105,11 +136,14 @@ async def get_registered_web_pages(
 @router.get("/plugins/online", response_model=ApiSuccessEnvelope)
 async def api_get_online_plugins(
     request: Request,
+    repo_id: str | None = None,
     repo_url: str | None = None,
     _admin: dict = Depends(get_current_admin),
 ):
     """获取在线插件目录（原 GET /online-plugins 裸数组，已迁移为资源路径 + 统一外壳）"""
-    plugins_list = await request.app.state.plugin_service.get_online_plugins(repo_url)
+    _request_server(request, ('repo_id', 'repo_url'))
+    plugins_list = await request.app.state.plugin_service.get_online_plugins(
+        repo_id=repo_id, repo_url=repo_url)
     return success({"items": plugins_list or []})
 
 
@@ -136,10 +170,15 @@ async def get_plugin(
 async def api_get_plugin_repository(
     request: Request,
     plugin_id: str,
+    repo_id: str | None = None,
+    repo_url: str | None = None,
     _user: dict = Depends(get_current_user),
 ):
     """获取插件所属的仓库信息（原 /pim/plugin_repository）"""
-    result = request.app.state.plugin_service.get_plugin_repository(plugin_id)
+    _request_server(request, ('repo_id', 'repo_url'))
+    result = await asyncio.to_thread(
+        request.app.state.plugin_service.get_plugin_repository,
+        plugin_id, repo_id=repo_id, repo_url=repo_url)
     if not (isinstance(result, dict) and result.get("status") == "success"):
         raise BusinessException(
             (result.get("message") if isinstance(result, dict) else None)
@@ -147,37 +186,139 @@ async def api_get_plugin_repository(
             status_code=404,
             code="plugin_not_in_repository",
         )
-    return success({"repository": result.get("repository")})
+    return success({
+        "repository": result.get("repository"),
+        "origin_status": result.get("origin_status") or "unknown",
+        "origin_label": result.get("origin_label"),
+        "origin_repo_id": result.get("origin_repo_id"),
+    })
+
+
+def _guard_plugin_bind(plugin_id: str):
+    if plugin_id == "pim_helper":
+        raise BusinessException(
+            "请从设置页管理外部 PIM，不允许通过旧接口绑定来源", 409, code="pim_host_managed"
+        )
+    if plugin_id == "guguwebui":
+        raise BusinessException(
+            "不允许绑定 WebUI 自身的来源", status_code=400, code="webui_self_operation"
+        )
+
+
+@router.post("/plugins/{plugin_id}/repository", response_model=ApiSuccessEnvelope)
+async def api_bind_plugin_repository(
+    request: Request,
+    plugin_id: str,
+    body: PluginRepositoryBindRequest | None = None,
+    admin: dict = Depends(get_current_admin),
+):
+    """管理员手动绑定插件来源（按当前版本与文件指纹）"""
+    server_id = _request_server(request, ())
+    _guard_plugin_bind(plugin_id)
+    repo_id = body.repo_id if body is not None else None
+    repo_url = body.repo_url if body is not None else None
+    name = body.name if body is not None else None
+    provided = [value for value in (repo_id, repo_url, name) if value is not None]
+    if len(provided) != 1:
+        raise BusinessException(
+            '请提供 repo_id、repo_url 或 name 之一', 422, code='validation_error')
+    if repo_id is not None:
+        value = repo_id.strip()
+        if not 1 <= len(value) <= 48 or not REPO_ID_PATTERN.fullmatch(value):
+            raise BusinessException('仓库 ID 无效', 422, code='validation_error')
+    if repo_url is not None and not 1 <= len(repo_url.strip()) <= 2048:
+        raise BusinessException('仓库地址无效', 422, code='validation_error')
+    if name is not None and not 1 <= len(name.strip()) <= 64:
+        raise BusinessException('仓库名称无效', 422, code='validation_error')
+    result = await asyncio.to_thread(
+        request.app.state.plugin_service.bind_plugin_repository,
+        plugin_id, repo_id=repo_id, repo_url=repo_url, name=name, admin=admin,
+        server_id=server_id)
+    binding = result.get('binding') if isinstance(result, dict) else None
+    record_operation(
+        admin,
+        operation_type="pim.plugin_repository_bind",
+        summary=f"绑定插件来源: {plugin_id} → {result.get('origin_label') or plugin_id}",
+        detail={
+            "plugin_id": plugin_id,
+            "repo_id": binding.get('repo_id') if isinstance(binding, dict) else None,
+            "version": binding.get('version') if isinstance(binding, dict) else None,
+            "result": "succeeded",
+        },
+    )
+    return success(result, message=f"已绑定插件 {plugin_id} 的来源")
+
+
+@router.delete("/plugins/{plugin_id}/repository", response_model=ApiSuccessEnvelope)
+async def api_unbind_plugin_repository(
+    request: Request,
+    plugin_id: str,
+    admin: dict = Depends(get_current_admin),
+):
+    """管理员解除插件来源绑定"""
+    server_id = _request_server(request, ())
+    _guard_plugin_bind(plugin_id)
+    result = await asyncio.to_thread(
+        request.app.state.plugin_service.unbind_plugin_repository,
+        plugin_id, admin=admin, server_id=server_id)
+    record_operation(
+        admin,
+        operation_type="pim.plugin_repository_unbind",
+        summary=f"解除插件来源绑定: {plugin_id}",
+        detail={"plugin_id": plugin_id, "removed": result.get("removed", 0),
+                "result": "succeeded"},
+    )
+    return success(result, message=f"已解除插件 {plugin_id} 的来源绑定")
 
 
 @router.get("/plugins/{plugin_id}/versions", response_model=ApiSuccessEnvelope)
 async def api_get_plugin_versions(
     request: Request,
     plugin_id: str,
+    repo_id: str | None = None,
     repo_url: str | None = None,
     _user: dict = Depends(get_current_user),
 ):
     """获取插件版本列表（原 /pim/plugin_versions；条目含 released_at epoch 秒）"""
-    versions = request.app.state.plugin_service.get_plugin_versions(plugin_id, repo_url)
+    _request_server(request, ('repo_id', 'repo_url'))
+    versions = await asyncio.to_thread(
+        request.app.state.plugin_service.get_plugin_versions,
+        plugin_id, repo_id=repo_id, repo_url=repo_url)
     return success({"versions": versions or []})
+
+
+def _guard_plugin_write(plugin_id: str, action: str):
+    if plugin_id == "pim_helper":
+        raise BusinessException(
+            "请从设置页管理外部 PIM，不允许通过旧接口替换、停用或移除它", 409, code="pim_host_managed"
+        )
+    if plugin_id == "guguwebui":
+        labels = {"install": "安装", "update": "更新", "uninstall": "卸载",
+                  "enable": "切换状态", "disable": "切换状态", "reload": "重载"}
+        raise BusinessException(
+            f"不允许{labels.get(action, '操作')} WebUI 自身", status_code=400,
+            code="webui_self_operation",
+        )
 
 
 @router.post("/plugins/{plugin_id}/install", response_model=ApiSuccessEnvelope)
 async def api_pim_install_plugin(
     request: Request,
     plugin_id: str,
-    body: PimVersionRequest,
+    body: PimVersionRequest | None = None,
     admin: dict = Depends(get_current_admin),
 ):
     """安装插件（原 POST /pim/install_plugin）"""
-    if plugin_id == "guguwebui":
-        raise BusinessException(
-            "不允许安装 WebUI 自身", status_code=400, code="webui_self_operation"
-        )
+    server_id = _request_server(request, ())
+    _guard_plugin_write(plugin_id, "install")
+    body = body or PimVersionRequest()
     try:
         task_id = await request.app.state.plugin_service.install_plugin(
-            plugin_id, body.version, body.repo_url
+            plugin_id, body.version, body.repo_url, admin=admin, repo_id=body.repo_id,
+            server_id=server_id,
         )
+    except BusinessException:
+        raise
     except Exception as e:
         raise BusinessException(
             str(e), status_code=500, code="pim_task_create_failed"
@@ -195,15 +336,18 @@ async def api_pim_install_plugin(
 async def api_pim_uninstall_plugin(
     request: Request,
     plugin_id: str,
+    body: EmptyBody | None = None,
     admin: dict = Depends(get_current_admin),
 ):
     """卸载插件（原 POST /pim/uninstall_plugin）"""
-    if plugin_id == "guguwebui":
-        raise BusinessException(
-            "不允许卸载 WebUI 自身", status_code=400, code="webui_self_operation"
-        )
+    server_id = _request_server(request, ())
+    _guard_plugin_write(plugin_id, "uninstall")
     try:
-        task_id = await request.app.state.plugin_service.uninstall_plugin(plugin_id)
+        task_id = await request.app.state.plugin_service.uninstall_plugin(
+            plugin_id, admin=admin, server_id=server_id
+        )
+    except BusinessException:
+        raise
     except Exception as e:
         raise BusinessException(
             str(e), status_code=500, code="pim_task_create_failed"
@@ -221,18 +365,20 @@ async def api_pim_uninstall_plugin(
 async def api_pim_update_plugin(
     request: Request,
     plugin_id: str,
-    body: PimVersionRequest,
+    body: PimVersionRequest | None = None,
     admin: dict = Depends(get_current_admin),
 ):
     """更新插件（原 POST /pim/update_plugin，本质为指定版本安装）"""
-    if plugin_id == "guguwebui":
-        raise BusinessException(
-            "不允许更新 WebUI 自身", status_code=400, code="webui_self_operation"
-        )
+    server_id = _request_server(request, ())
+    _guard_plugin_write(plugin_id, "update")
+    body = body or PimVersionRequest()
     try:
         task_id = await request.app.state.plugin_service.install_plugin(
-            plugin_id, body.version, body.repo_url
+            plugin_id, body.version, body.repo_url, admin=admin, repo_id=body.repo_id,
+            server_id=server_id,
         )
+    except BusinessException:
+        raise
     except Exception as e:
         raise BusinessException(
             str(e), status_code=500, code="pim_task_create_failed"
@@ -254,11 +400,14 @@ async def api_toggle_plugin(
     admin: dict = Depends(get_current_admin),
 ):
     """启用/禁用插件（PUT enabled: true|false，替代 POST /toggle_plugin）"""
-    # MCDR 插件操作（enable/disable/load/unload）会阻塞等待执行结果，需放到线程池，避免卡住事件循环
+    server_id = _request_server(request, ())
+    _guard_plugin_write(plugin_id, "enable" if request_body.enabled else "disable")
     result = await asyncio.to_thread(
         request.app.state.plugin_service.toggle_plugin,
         plugin_id,
         request_body.enabled,
+        admin=admin,
+        server_id=server_id,
     )
     if isinstance(result, dict) and result.get("status") != "success":
         raise BusinessException(
@@ -280,13 +429,17 @@ async def api_toggle_plugin(
 async def api_reload_plugin(
     request: Request,
     plugin_id: str,
+    body: EmptyBody | None = None,
     admin: dict = Depends(get_current_admin),
 ):
     """重载插件（替代 POST /reload_plugin）"""
-    # MCDR 插件操作（reload）会阻塞等待执行结果，需放到线程池，避免卡住事件循环
+    server_id = _request_server(request, ())
+    _guard_plugin_write(plugin_id, "reload")
     result = await asyncio.to_thread(
         request.app.state.plugin_service.reload_plugin,
         plugin_id,
+        admin=admin,
+        server_id=server_id,
     )
     if isinstance(result, dict) and result.get("status") != "success":
         raise BusinessException(
@@ -340,4 +493,3 @@ async def get_registered_web_page_icon(
         raise HTTPException(status_code=404, detail="Plugin icon not found")
     icon_path, media_type = resolved_icon
     return FileResponse(icon_path, media_type=media_type)
-

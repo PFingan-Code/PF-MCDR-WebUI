@@ -4,10 +4,16 @@ import axios from 'axios'
  * 动态获取基础路径
  * 支持独立运行模式 (/) 和 fastapi_mcdr 挂载模式 (/guguwebui)
  */
+type GuguWindowConfig = { root_path?: string }
+
+const getInjectedConfig = (): GuguWindowConfig | undefined =>
+  (window as unknown as { __GUGU_CONFIG__?: GuguWindowConfig }).__GUGU_CONFIG__
+
 export const getBasePath = () => {
   // 优先从后端注入的全局变量获取
-  if ((window as any).__GUGU_CONFIG__?.root_path) {
-    return (window as any).__GUGU_CONFIG__.root_path
+  const injected = getInjectedConfig()
+  if (injected?.root_path) {
+    return injected.root_path
   }
 
   // 备选方案：根据当前路径分析
@@ -38,7 +44,9 @@ export const getTargetServerId = (): string => {
 export const setTargetServerId = (serverId: string) => {
   try {
     localStorage.setItem(TARGET_SERVER_KEY, serverId || 'local')
-  } catch {}
+  } catch {
+    /* ignore */
+  }
 }
 
 /** 主服代理子服不可达时后端返回的 JSON（见 panel_merge/proxy.py） */
@@ -57,11 +65,10 @@ function isSlaveOfflineResponse(error: unknown): boolean {
   return false
 }
 
-function requestExplicitlyLocal(config: { headers?: unknown } | undefined): boolean {
+function targetsCurrentSlave(config: { headers?: unknown } | undefined): boolean {
   const h = config?.headers as Record<string, unknown> | undefined
-  if (!h) return false
-  const v = h['X-Target-Server'] ?? h['x-target-server']
-  return v === 'local'
+  const target = h?.['X-Target-Server'] ?? h?.['x-target-server']
+  return !!target && target !== 'local' && target === getTargetServerId()
 }
 
 let lastSlaveOfflineSwitchAt = 0
@@ -75,10 +82,12 @@ function shouldSkip401Redirect(pathname: string): boolean {
 // 请求拦截器：注入目标服务器（多服面板合并）
 instance.interceptors.request.use((config) => {
   const sid = getTargetServerId()
-  const existing = (config.headers as any)?.['X-Target-Server']
+  const headers = config.headers as unknown as Record<string, unknown> | undefined
+  const existing = headers?.['X-Target-Server']
   if (!existing && sid && sid !== 'local') {
-    config.headers = config.headers || {}
-    ;(config.headers as any)['X-Target-Server'] = sid
+    const next = (config.headers ?? {}) as unknown as Record<string, unknown>
+    next['X-Target-Server'] = sid
+    config.headers = next as unknown as typeof config.headers
   }
   return config
 })
@@ -94,8 +103,7 @@ instance.interceptors.response.use(
       }
     } else if (
       isSlaveOfflineResponse(error) &&
-      !requestExplicitlyLocal(error.config) &&
-      getTargetServerId() !== 'local'
+      targetsCurrentSlave(error.config)
     ) {
       setTargetServerId('local')
       const now = Date.now()

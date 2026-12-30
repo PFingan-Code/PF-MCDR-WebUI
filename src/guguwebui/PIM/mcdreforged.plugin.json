@@ -1,9 +1,14 @@
 {
     "id": "pim_helper",
-    "version": "1.3.0",
+    "version": "2.0.0",
     "name": "PIM Helper",
-    "description": "自定义的安装MCDR插件的辅助工具",
+    "description": {
+        "zh_cn": "WebUI 插件管理服务，提供本机只读清单、仓库及版本查询。",
+        "en_us": "WebUI plugin manager with read-only inventory, catalogue and version queries for this MCDR instance."
+    },
     "author": "LoosePrince",
-    "link": "",
-    "dependencies": {}
+    "dependencies": {
+        "mcdreforged": ">=2.3.0",
+        "python": ">=3.10"
+    }
 }

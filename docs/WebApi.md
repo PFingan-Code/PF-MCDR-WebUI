@@ -325,6 +325,11 @@ SPA 由前端路由处理。
   ssl_*、ai_*、public_chat_*、chat_*、icp_records、panel_*、`qq_qr_login_enabled`、
   `trusted_proxies`、`allowed_origins` 等。
 - GET 的 `data.ai_api_key` 恒为空串，以 `ai_api_key_configured` 判断是否已配置。
+- GET 额外返回 `data.repository_sources`：已登记来源摘要
+  `[{repo_id, name, name_key, is_official, is_loose, allow_install}]`，供旧版页面
+  下拉与绑定弹窗只按 `repo_id` 展示仓库名称；该字段**不含仓库地址**（设置页
+  旧仓库配置弹窗仍读取原有 `mcdr_plugins_url` / `pf_plugin_catalogue_url` /
+  `repositories` 字段）。
 - 旧 `/api/get_web_config`、`/api/save_web_config`（action 翻转）已下线。
 
 ### GET /api/config/icp-records — ICP 备案
@@ -346,6 +351,12 @@ SPA 由前端路由处理。
 - 权限：登录。`data.plugins`：完整元数据数组（含 id/name/version/
   status/author/link/dependencies/repository/图标等，由
   `PluginService.get_plugins_list` 提供）。
+- `version_latest` 用于旧版“可更新”提示：来源优先级为 PIM 来源记录
+  （已验证）> 管理员手动绑定 > 自动推断 > 已配置来源顺序
+  `official` → `pf` → 自定义；只取该来源**允许安装且兼容宿主的最新稳定版本**
+  （跳过预发布与不兼容版本；简化目录按版本号比较）。来源仅浏览、找不到或没有
+  可用版本时保持当前版本，行为与旧版一致；目录读取使用 TTL 缓存并在必要时刷新，
+  不执行安装/写入操作。
 - 单项请用子资源（见下），**无 `plugin_id` 查询参数**。
 
 ### GET /api/plugins/{plugin_id} — 单个插件
@@ -355,11 +366,22 @@ SPA 由前端路由处理。
 
 ### GET /api/plugins/online — 在线插件目录
 
-- 权限：管理员。query `repo_url`（可选）。`data.items` 为目录数组
-  （字段：id/name/version/description/authors/dependencies/labels/
-  repository_url/license/downloads/readme_url/`last_update_time`（epoch 秒
-  或 null）等）。
-- 恒走主服本地（不代理）。旧 `/api/online-plugins`（裸数组）已下线。
+- 权限：管理员。query 只接受 `repo_id`（推荐）或旧兼容参数 `repo_url`（可选）
+  与 `serverId`；同时提供 `repo_id` 与 `repo_url` → **422** `invalid_query`；
+  未知/重复参数 → **422** `invalid_query`。
+- 仓库来源来自旧版 `config/guguwebui/config.json`（`mcdr_plugins_url`、
+  `repositories: [{name, url}]`）与内置 PF 目录；`repo_id` 为已登记来源的稳定
+  标识（`official` / `pf` / `custom-<摘要>`）；`repo_url` 仅兼容旧客户端，必须
+  与某个已配置来源地址完全一致；未知来源 → **404** `repo_not_found`；省略时
+  合并所有已配置来源。
+- 返回 `data.items` 目录数组，字段：`id`、`name`、`version`、
+  `latest_version`、`description`、`authors`、`dependencies`、`labels`、
+  `repository_url`、`link`、`license`、`license_url`、`downloads`、
+  `readme_url`、`last_update_time`（epoch 秒或 null）。不返回仓库地址列表或
+  物理路径；恒走主服本地（不代理）。
+- 单个来源不可达且无可用缓存时跳过该来源（指定 `repo_id`/`repo_url` 时返回空数组）；
+  `config.json` 不可读/非法 → **503** `repository_config_invalid`；PIM 连接
+  不可用 → **503** `pim_unavailable`。旧 `/api/online-plugins`（裸数组）已下线。
 
 ### GET /api/plugins/web-pages — 注册的插件网页
 
@@ -370,40 +392,186 @@ SPA 由前端路由处理。
 
 ### PUT /api/plugins/{plugin_id}/enabled — 启用/禁用
 
-- 权限：管理员。body `{enabled: bool}`（true=加载，false=卸载）。失败 →
-  **400** `plugin_action_failed`。写审计 `plugin.toggle`。
-- 旧 `POST /api/toggle_plugin` 已下线。
+- 权限：管理员。query 只接受 `serverId`（或 `X-Target-Server` 头）；body 仅
+  接受 `{enabled: bool}`（严格布尔；未知字段/非法类型 → **422**
+  `validation_error`）。`true` 加载、`false` 卸载。
+- 由 PIM 2 引擎生成并执行 `enable`/`disable` 任务，路由同步等待任务完成
+  （最长约 20 秒）：成功返回 `message`；失败/超时 → **400**
+  `plugin_action_failed`。写审计 `plugin.toggle`。
+- `plugin_id = "guguwebui"` → **400** `webui_self_operation`；`pim_helper`
+  → **409** `pim_host_managed`。旧 `POST /api/toggle_plugin` 已下线。
 
 ### POST /api/plugins/{plugin_id}/reload — 重载
 
-- 权限：管理员。失败 → **400** `plugin_action_failed`；写审计 `plugin.reload`。
-- 旧 `POST /api/reload_plugin` 已下线。
+- 权限：管理员。query 只接受 `serverId`（或 `X-Target-Server` 头）；body 为
+  空或 `{}`（未知字段 → **422** `validation_error`）。
+- 由 PIM 2 引擎执行 `reload` 任务并同步等待（最长约 20 秒）：成功返回
+  `message`；失败/超时 → **400** `plugin_action_failed`。写审计
+  `plugin.reload`。
+- 保护对象规则同启用/禁用。旧 `POST /api/reload_plugin` 已下线。
+
+### POST /api/plugins/{plugin_id}/install|update|uninstall — 安装/更新/卸载
+
+- 权限：管理员。query 只接受 `serverId`（或 `X-Target-Server` 头），目标服
+  标识会透传到计划、任务执行器、绑定与任务查询。
+  - `install` / `update`：body 可省略、`{}` 或仅含
+    `{version?, repo_id?, repo_url?}`（未知字段/非法类型 → **422**
+    `validation_error`；`repo_id` 与 `repo_url` 同时提供 → **422**
+    `invalid_query`）；`version` 缺省由引擎求解最新兼容版本；`repo_id` 指定
+    已登记来源，`repo_url` 仅兼容旧客户端；两者都缺省时按配置来源顺序查找
+    首个收录来源；
+  - `uninstall`：body 为空或 `{}`（未知字段 → **422**）；卸载任务由引擎
+    求解并联动处理依赖方（默认禁用依赖方）。
+- 返回 `data.task_id`，任务由 PIM 2 引擎求解、固定摘要并执行；前端轮询
+  `GET /api/pim/tasks/{task_id}` 获取进度。
+- 错误：
+  - `plugin_id = "guguwebui"` → **400** `webui_self_operation`（文案
+    “不允许安装/更新/卸载 WebUI 自身”）；
+  - `plugin_id = "pim_helper"` → **409** `pim_host_managed`；
+  - 未知 `repo_id` / `repo_url` → **404** `repo_not_found`；
+  - 计划/执行失败（阻断、来源/版本/摘要解析失败、卸载未安装等）→ **500**
+    `pim_task_create_failed`；
+  - 外部提供方缺少对应能力或连接不可用 → **503** `pim_unavailable`；
+  - 未知/重复查询参数 → **422** `invalid_query`。
+- 安装/更新无实际变更（已安装或已是最新版本）时创建真实已完成任务并返回
+  `task_id`，任务消息为“插件 X 已安装 / 已是最新版本 / 已是版本 V”。指定
+  版本的更新无变化时，任务快照记录经校验的 `version` 并在投影中输出
+  “已是版本 V”；旧外部提供方未返回 `version` 时回落为“已是最新版本”。
+- 写审计：`pim.install_plugin`、`pim.update_plugin`、`pim.uninstall_plugin`
+  （详情只含 `plugin_id`、`version`、`task_id`，不记录 URL 或路径）。
 
 ### PIM 子域（版本 / 仓库 / 任务 / 安装）
 
-- `GET /api/plugins/{plugin_id}/repository`（登录）：`data.repository`
-  `{url, name, name_key, is_official}`；未收录 → **404**
-  `plugin_not_in_repository`。
-- `GET /api/plugins/{plugin_id}/versions`（登录；query `repo_url` 可选）：
-  `data.versions`，条目统一 `{version, tag_name, prerelease, released_at(epoch
-  秒), download_url, download_count, size, description}`（旧
+当前旧版 HTTP 接口是唯一对外实现，直接驱动 `src/guguwebui/PIM/` 内部引擎
+（求解、计划、任务、执行器、摘要复验、回滚与仓库解析）。不再提供
+`/api/pim/v2/*`、`/api/pim/inventory`、`/api/pim/v2/repositories` CRUD、
+`/api/pim/v2/legacy-import`、`/api/pim/v2/authorizations`、
+`/api/pim/v2/protection` 或 `/api/pim/v2/external/update|disable` 等路由；
+也不存在 `repositories.json` 或旧配置导入接口。
+
+- `GET /api/plugins/{plugin_id}/repository`（登录；query 只接受 `repo_id` 或旧
+  兼容参数 `repo_url`（可选）与 `serverId`；同时提供 → **422**
+  `invalid_query`；未知来源 → **404** `repo_not_found`）：
+  返回 `data = {repository, origin_status, origin_label, origin_repo_id}`，
+  其中 `repository` 为 `{repo_id, url, is_official, name_key, name}`
+  （`name_key` 为 `official | loose_repo | custom`；官方/PF 的 `name` 为
+  `null`，自定义来源返回配置名称；`url` 仅为旧客户端兼容保留，旧版页面只
+  显示仓库名称不展示地址），`origin_repo_id` 为解析出的来源 ID。指定
+  `repo_id`/`repo_url` 时仅在该来源内推断。`origin_status` 判定顺序：
+  1. `verified`：PIM 来源记录与当前文件指纹/版本匹配；
+  2. `bound`：管理员手动绑定与当前文件指纹/版本匹配；
+  3. `inferred`：按 `official` → `pf` → 自定义来源顺序在目录中推断；
+  4. `unknown`：未找到来源（`repository`、`origin_label` 与 `origin_repo_id`
+     为 `null`，仍返回 **200**）。
+  文件变化、版本变化或绑定来源不再配置时，已验证/绑定失效并回落。配置非法 →
+  **503** `repository_config_invalid`；PIM 不可用 → **503** `pim_unavailable`。
+- `POST /api/plugins/{plugin_id}/repository`（管理员；query 只接受 `serverId`）：
+  body 为 `{repo_id}`（推荐）或旧兼容 `{repo_url}` / `{name}` 三者其一（严格
+  字符串；未知字段、同时提供多个、空值或非字符串 → **422**
+  `validation_error`）。`repo_id` 必须是已登记来源 ID（格式非法 → **422**，
+  未登记 → **404** `repo_not_found`）；`repo_url` 必须与已配置来源地址完全
+  一致；`name` 匹配已配置来源名称/`repo_id`（官方与 PF 也接受
+  `official`/`loose_repo`/`PF`），未匹配 → **404** `repo_not_found`；插件未
+  安装 → **404** `plugin_not_found`；无法取得文件指纹 → **400**
+  `binding_unavailable`；多个副本无法确定 → **409** `duplicate_copies`；
+  `guguwebui` → **400** `webui_self_operation`，`pim_helper` → **409**
+  `pim_host_managed`。
+  - 绑定键为 `plugin_id + version + 文件指纹 sha256`，保存在共享 SQLite
+    `pim_bindings` 表；同一插件只保留当前文件对应的绑定，文件或版本变化即失效。
+  - 绑定只影响来源展示与更新检查来源；安装/更新仍经 PIM 计划与摘要复验。
+  - 成功返回 `data = {repository, origin_status: "bound", origin_label,
+    origin_repo_id, binding}` 并写审计 `pim.plugin_repository_bind`（只含
+    `plugin_id`/`repo_id`/`version`/结果，不含 URL 或路径）；外部提供方缺少
+    绑定能力 → **503** `pim_unavailable`。
+- `DELETE /api/plugins/{plugin_id}/repository`（管理员；query 只接受
+  `serverId`）：解除该插件的手动绑定，返回 `data = {plugin_id, removed}` 并写
+  审计 `pim.plugin_repository_unbind`；保护对象与外部缺能力规则同上。
+- `GET /api/plugins/{plugin_id}/versions`（登录；query 只接受 `repo_id`（推荐）
+  或旧兼容参数 `repo_url`（可选）与 `serverId`；同时提供 → **422**
+  `invalid_query`）：`data.versions` 条目统一
+  `{version, tag_name, prerelease, released_at, download_url, download_count,
+  size, description}`（`released_at` 为 epoch 秒或 null；旧
   `date/created_at/release_date` 均已移除）。
-- `POST /api/plugins/{plugin_id}/install` / `/update`（管理员；body
-  `{version?, repo_url?}`）：创建安装/更新任务，`data.task_id`。
-- `POST /api/plugins/{plugin_id}/uninstall`（管理员）：卸载任务，
-  `data.task_id`；会联动卸载依赖方。
-- 上述三类动作对 `plugin_id = "guguwebui"` 一律拒绝 → **400**
-  `webui_self_operation`；失败 → **500** `pim_task_create_failed`；写审计。
-- `GET /api/pim/tasks/{task_id}`（登录）：`data.task_info`；不存在 → **404**
-  `task_not_found`。任务体：`{id, plugin_id, action, status:
-  running|completed|failed, progress, message, start_time/end_time/access_time
-  (epoch 秒), all_messages, error_messages}`；终态 30 分钟无访问回收。
-- `GET /api/pim/status`（管理员）：`data = {pim_status:
-  installed|not_installed, message}`。
-- `POST /api/pim/bootstrap`（管理员）：把内置 PIM 打包安装为独立插件；
-  失败 → **500** `pim_bootstrap_failed`。旧 `GET /install_pim_plugin`、
-  `/check_pim_status`、`/pim/task_status`、`/pim/plugin_repository`、
-  `/pim/plugin_versions`、`/pim/install_plugin` 等全部下线。
+  - `repo_id`/`repo_url` 未登记 → **404** `repo_not_found`；省略时按来源顺序
+    查找收录来源，找不到 → 返回 `[]`；
+  - 指定来源中无该插件/版本或来源不可达且无缓存 → 返回 `[]`；
+  - 配置非法 → **503** `repository_config_invalid`；PIM 不可用 → **503**
+    `pim_unavailable`。
+- `GET /api/pim/tasks/{task_id}`（登录；query 只接受 `serverId`）：
+  `data.task_info` 为旧版任务投影：
+  `{id, plugin_id, action, status, stage, progress, message, start_time,
+  end_time, access_time, all_messages, error_messages}`。
+  - `status` 只有三种值：引擎任务真实 `succeeded` 映射 `completed`；
+    `queued/preparing/applying/verifying/rolling_back` 映射 `running`；其余
+    终态（失败、回滚、取消、阻断等）映射 `failed`；
+  - 阶段、事件与错误码（含 `github_rate_limited`、`github_digest_missing`、
+    `github_asset_ambiguous`、`replace_failed`、`plan_stale`、
+    `recovery_required`、`writer_busy` 等）会转为可读中文 `message` 与
+    `all_messages` 行（含逐项错误与警告）；`error_messages` 仍列出主错误码与
+    条目错误码（`<plugin_id>: <code>`）；不返回路径、仓库地址、令牌或任意异常
+    文本；
+  - 不存在、或不是 PIM 2 引擎任务（例如旧安装器任务 ID）→ **404**
+    `task_not_found`。
+  - `GET /api/pim/tasks/bootstrap-{suffix}` 为隐藏的管理员路由（不进入
+    OpenAPI），查询当前 WebUI 生命周期内最近 16 条、30 分钟内的成功
+    bootstrap 安装任务；不存在 → **404** `task_not_found`。
+- `GET /api/pim/status`（管理员；query 只接受 `serverId`）：在旧字段
+  `pim_status: "installed"|"not_installed"` 与 `message` 基础上补充
+  `provider: "embedded"|"external"|null`、`health`、`reason_code`、
+  `external_version`、`bundle_version` 与 `recovery_required`
+  （`true|false|null`，外部提供方缺少状态能力或不可用时为 `null`）。其中
+  `pim_status` 仍只表示本机插件目录中是否存在 `pim_helper`；不返回维护预览或
+  授权摘要。
+- `POST /api/pim/bootstrap`（管理员；query 只接受 `serverId`）：body 为空、
+  `{}` 或 `null`（未知字段 → **422** `validation_error`）。从当前 WebUI
+  随包资源组装并安装外部插件 `pim_helper`，等待 MCDR 加载、核对并握手；
+  不接收路径、下载地址或确认摘要，不覆盖已有副本。
+  - 已安装时返回成功消息（无 `task_id`）；
+  - 成功安装返回 `message` 与 `data.task_id`（`bootstrap-*`）；
+  - 冲突/正忙/准备失败 → **409** `pim_conflict` / `pim_busy` /
+    `pim_prepare_failed`；状态锁等待超时 → **503** `writer_busy`；安装/加载
+    失败 → **500** `pim_bootstrap_failed`（`data.stage` 标识阶段）；结构化
+    错误保留 `code`、`status_code` 与 `data`；
+  - 成功与失败均写审计 `pim.install_pim_bootstrap`（记录 `server_id`、结果、
+    消息/任务 ID 或错误码，不记录路径或 URL）。
+- 仓库配置来源（旧版方案）：
+  - 配置文件为 `<MCDR 配置目录>/guguwebui/config.json`，只读取
+    `mcdr_plugins_url`（可选，覆盖官方目录地址）、`repositories`
+    （`[{name, url}]`）与内置 PF 地址 `PF_PLUGIN_CATALOGUE_URL`；
+  - 来源顺序固定为 `official` → `pf` → `custom-<sha256(url)[:12]>`，同址
+    去重；所有来源均允许安装；非法地址条目跳过；不存在配置时使用默认官方与
+    PF；
+  - 每次请求重新读取配置，新增/删除/修改来源即时生效并清理旧来源缓存；
+    `config.json` 无法读取、非 JSON 对象、重复键或超过 256 KiB → **503**
+    `repository_config_invalid`；
+  - 不读取 `repositories.json`，不提供仓库 CRUD 或旧配置导入；
+  - 来源状态与手动绑定见上文 `GET/POST/DELETE /api/plugins/{plugin_id}/repository`：
+    绑定仅影响来源展示与更新检查，写入仅管理员可调用，保存在共享 SQLite
+    `pim_bindings` 表。
+- PIM 2 内部状态（任务与事件、写前事务、计划与幂等/受理记录、安装来源记录、
+  手动来源绑定、写入者代次、保护项与调用授权、仓库目录缓存、GitHub Release 缓存）保存在
+  WebUI 共享 SQLite 数据库 `<MCDR 配置目录>/guguwebui/guguwebui.sqlite3`
+  的 `pim_` 前缀表中；数据库由 MCDR 配置根定位，内置与外部提供方共享同一
+  库，开启 WAL、`busy_timeout` 与短事务。`pim_helper/v2/` 仅保留运行期
+  非数据文件（`writer.lock`、任务 `staging/`、`backups/`、`quarantine/`
+  与缓存刷新 `.lock`）。这些都属于内部实现，不是对外配置面；不提供
+  `authorizations.json` / `protection.json` 的对外配置入口，也不要手工编辑
+  数据库或运行期文件。数据库不可用或状态损坏时返回 `state_unavailable`，
+  未知更高版本状态返回 `state_version_unsupported` 且只读拒写。
+- 第三方插件 Python 只读 API：通过 `server.get_plugin_instance('pim_helper')`
+  发现入口，`get_api(major=2)` 获取只读句柄；公开方法为 `describe()`、
+  `list_installed(offset=0, limit=None)`、`list_repositories()`、
+  `search(repo_id, q='', offset=0, limit=50)`、
+  `versions(repo_id, plugin_id, version=None, offset=0, limit=50)`、只读
+  `list_bindings()` 与 `get_status()`。
+  `list_repositories()` 返回 `{repo_id, name, priority, allow_install}`，不含
+  `url`；`list_bindings()` 只返回绑定键与 `repo_id`，不含地址；公共句柄不提供
+  变更、审批、任务历史/事件订阅、恢复、授权、保护、来源绑定写入或仓库写入接口
+  （内部方法调用返回 `permission_denied` 或 `admin_required`）。
+  外部重载后旧句柄失效，需要重新发现；WebUI 重载不会停止外部服务。
+- 游戏内 `!!pim` 只读命令随外部 `pim_helper` 加载注册：`help`、`status`、
+  `local`、`search`、`versions`（`help` 权限 0，其余权限 2）；变更类命令尚未
+  实现。
 
 ### 插件后端 API 代理（扩展点，保持现状）
 
@@ -649,13 +817,13 @@ send_message|set_password|logout|login|generate_code|clear_messages` 全部下�
 | `POST /api/toggle_plugin` | `PUT /api/plugins/{id}/enabled` |
 | `POST /api/reload_plugin` | `POST /api/plugins/{id}/reload` |
 | `GET /api/plugins/web_pages` | `GET /api/plugins/web-pages` |
-| `GET /api/online-plugins`（裸数组） | `GET /api/plugins/online`（data.items） |
+| `GET /api/online-plugins`（裸数组） | `GET /api/plugins/online`（`data.items`，仓库源来自 `config.json`） |
 | `GET /api/pim/plugin_repository` | `GET /api/plugins/{id}/repository` |
 | `GET /api/pim/plugin_versions` | `GET /api/plugins/{id}/versions` |
-| `POST /api/pim/install_plugin` | `POST /api/plugins/{id}/install` |
-| `POST /api/pim/update_plugin` | `POST /api/plugins/{id}/update` |
-| `POST /api/pim/uninstall_plugin` | `POST /api/plugins/{id}/uninstall` |
-| `GET /api/pim/task_status?task_id=` | `GET /api/pim/tasks/{task_id}` |
+| `POST /api/pim/install_plugin` | `POST /api/plugins/{id}/install`（旧接口直接驱动 PIM 2 引擎，返回 `task_id`） |
+| `POST /api/pim/update_plugin` | `POST /api/plugins/{id}/update`（返回 `task_id`） |
+| `POST /api/pim/uninstall_plugin` | `POST /api/plugins/{id}/uninstall`（返回 `task_id`） |
+| `GET /api/pim/task_status?task_id=` | `GET /api/pim/tasks/{task_id}`（旧 `task_info` 投影） |
 | `GET /api/check_pim_status` | `GET /api/pim/status` |
 | `GET /api/install_pim_plugin` | `POST /api/pim/bootstrap` |
 | `GET /api/pip/list` | `GET /api/pip/packages` |

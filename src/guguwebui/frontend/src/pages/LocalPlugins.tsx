@@ -9,7 +9,9 @@ import {
   Download,
   FileText,
   Github,
+  HelpCircle,
   Info,
+  Link2,
   Loader2,
   Network,
   Package,
@@ -20,9 +22,11 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldCheck,
   Square,
   Tag,
-  Trash2
+  Trash2,
+  Unlink
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -31,9 +35,11 @@ import { useSearchParams } from 'react-router-dom';
 import { CodeMirrorEditor } from '../components/CodeMirrorEditor';
 import { ConfigForm, type ConfigTranslationTree, type GenericConfigObject } from '../components/ConfigForm';
 import { Modal } from '../components/Modal';
+import { NiceSelect } from '../components/NiceSelect';
 import { PluginRelationModal } from '../components/PluginRelationModal';
 import { VersionSelectModal } from '../components/VersionSelectModal';
 import { ConfigFileRowSkeleton, PluginCardSkeleton } from '../components/Skeleton';
+import { useAuth } from '../hooks/useAuth';
 import api, { isCancel, unwrapData } from '../utils/api';
 import { formatEpochDate } from '../utils/format';
 
@@ -55,9 +61,11 @@ interface PluginMetadata {
   dependencies?: Record<string, string>;
   repository?: {
     name: string;
-    url: string;
     is_official: boolean;
+    repo_id?: string;
   };
+  origin_status?: 'verified' | 'bound' | 'inferred' | 'unknown';
+  origin_label?: string;
 }
 
 interface TaskStatus {
@@ -105,6 +113,7 @@ function mergePluginSearchParams(prev: URLSearchParams, patch: PluginUrlPatch): 
 
 const LocalPlugins: React.FC = () => {
   const { t, i18n } = useTranslation();
+  const { isAdmin } = useAuth();
   const [plugins, setPlugins] = useState<PluginMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -147,6 +156,14 @@ const LocalPlugins: React.FC = () => {
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [showRelationModal, setShowRelationModal] = useState(false);
 
+  // Origin binding modal state
+  const [showBindModal, setShowBindModal] = useState(false);
+  const [bindTargetPlugin, setBindTargetPlugin] = useState<PluginMetadata | null>(null);
+  const [bindSources, setBindSources] = useState<Array<{ key: string; label: string; repo_id: string; name: string }>>([]);
+  const [bindSourceKey, setBindSourceKey] = useState('');
+  const [loadingBindSources, setLoadingBindSources] = useState(false);
+  const [binding, setBinding] = useState(false);
+
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSyncRef = useRef<string>('');
 
@@ -167,19 +184,38 @@ const LocalPlugins: React.FC = () => {
       const pluginsWithRepo = await Promise.all(pluginList.map(async (p: PluginMetadata) => {
         try {
           const repoResp = await api.get(`/plugins/${encodeURIComponent(p.id)}/repository`, { signal });
-          const repo = unwrapData<{ repository?: { name_key?: string; name?: string; url?: string; is_official?: boolean } | string | null } | null>(
-            repoResp,
-            null
-          )?.repository;
+          const repoData = unwrapData<{
+            repository?: { name_key?: string; name?: string; is_official?: boolean } | string | null;
+            origin_status?: string;
+            origin_label?: string | null;
+            origin_repo_id?: string | null;
+          } | null>(repoResp, null);
+          const repo = repoData?.repository;
+          const rawStatus = repoData?.origin_status;
+          const origin_status: PluginMetadata['origin_status'] =
+            rawStatus === 'verified' || rawStatus === 'bound' || rawStatus === 'inferred'
+              ? rawStatus
+              : 'unknown';
+          const origin_label =
+            typeof repoData?.origin_label === 'string' && repoData.origin_label.trim()
+              ? repoData.origin_label
+              : undefined;
           if (repo) {
             const nameKey = (typeof repo === 'object' && repo.name_key) ? repo.name_key : 'custom';
-            const name = typeof repo === 'object' && 'name' in repo && repo.name
-              ? repo.name
-              : t(`page.settings.repo.${nameKey}`);
-            const url = typeof repo === 'object' && repo.url ? repo.url : (typeof repo === 'string' ? repo : '');
+            const name = nameKey === 'official'
+              ? t('page.settings.repo.official')
+              : nameKey === 'loose_repo'
+                ? t('page.settings.repo.loose_repo')
+                : (typeof repo === 'object' && 'name' in repo && repo.name
+                  ? repo.name
+                  : t('page.settings.repo.custom'));
             const is_official = typeof repo === 'object' && typeof repo.is_official === 'boolean' ? repo.is_official : false;
-            return { ...p, repository: { name, url, is_official } };
+            const repoId = typeof repoData?.origin_repo_id === 'string' && repoData.origin_repo_id.trim()
+              ? repoData.origin_repo_id.trim()
+              : undefined;
+            return { ...p, repository: { name, is_official, repo_id: repoId }, origin_status, origin_label };
           }
+          return { ...p, origin_status, origin_label };
         } catch (e: unknown) {
           const err = e as { name?: string; code?: string };
           // 忽略取消的请求错误和repo获取错误
@@ -188,7 +224,7 @@ const LocalPlugins: React.FC = () => {
           }
           // Ignore repo fetch errors
         }
-        return p;
+        return { ...p, origin_status: 'unknown' as const };
       }));
 
       setPlugins(pluginsWithRepo);
@@ -430,8 +466,15 @@ const LocalPlugins: React.FC = () => {
       } else {
         notify(t('plugins.msg.update_failed'), 'error');
       }
-    } catch (error) {
-      notify(t('plugins.msg.update_failed'), 'error');
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const detail = err.response?.data?.message || err.message || '';
+      notify(
+        detail
+          ? t('plugins.msg.update_failed_prefix', { message: detail })
+          : t('plugins.msg.update_failed'),
+        'error'
+      );
     }
   };
 
@@ -664,27 +707,24 @@ const LocalPlugins: React.FC = () => {
     setLoadingVersions(true);
     setShowVersionModal(true);
     try {
-      // 为第三方仓库插件透传 repo_url，确保版本列表与仓库归属一致
-      let repoUrl =
-        plugin.repository && typeof plugin.repository.url === 'string'
-          ? plugin.repository.url
-          : undefined;
+      // 为第三方仓库插件透传 repo_id，确保版本列表与仓库归属一致
+      let repoId = plugin.repository?.repo_id;
 
       // 如果本地仓库探测失败/缺失，则在打开版本弹窗时兜底再查一次
-      if (!repoUrl) {
+      if (!repoId) {
         try {
           const repoResp = await api.get(`/plugins/${encodeURIComponent(plugin.id)}/repository`);
-          const repo = unwrapData<{ repository?: { url?: string } | null } | null>(repoResp, null);
-          const url = repo?.repository?.url;
-          if (typeof url === 'string' && url.trim()) {
-            repoUrl = url.trim();
+          const repo = unwrapData<{ origin_repo_id?: string | null } | null>(repoResp, null);
+          const id = repo?.origin_repo_id;
+          if (typeof id === 'string' && id.trim()) {
+            repoId = id.trim();
           }
         } catch {
           // 忽略仓库探测失败，后续将按默认仓库继续获取版本列表
         }
       }
       const resp = await api.get(`/plugins/${encodeURIComponent(plugin.id)}/versions`, {
-        params: repoUrl ? { repo_url: repoUrl } : undefined
+        params: repoId ? { repo_id: repoId } : undefined
       });
       const backendVersions = unwrapData<{ versions?: Array<Record<string, unknown>> }>(resp, {}).versions || [];
       // 映射后端字段到前端字段；时间统一为 released_at epoch 秒
@@ -699,6 +739,103 @@ const LocalPlugins: React.FC = () => {
       notify(t('plugins.msg.load_versions_failed'), 'error');
     } finally {
       setLoadingVersions(false);
+    }
+  };
+
+  const openBindModal = async (plugin: PluginMetadata) => {
+    setBindTargetPlugin(plugin);
+    setBindSources([]);
+    setBindSourceKey('');
+    setLoadingBindSources(true);
+    setShowBindModal(true);
+    try {
+      const resp = await api.get('/web-config');
+      const cfg = unwrapData<{
+        repository_sources?: Array<{
+          repo_id?: string;
+          name?: string;
+          name_key?: string;
+          is_official?: boolean;
+          is_loose?: boolean;
+        }>;
+      } | null>(resp, null);
+      const sources: Array<{ key: string; label: string; repo_id: string; name: string }> = [];
+      const seen = new Set<string>();
+      (cfg?.repository_sources || []).forEach((source) => {
+        if (!source || typeof source.repo_id !== 'string' || !source.repo_id.trim()) return;
+        const repoId = source.repo_id.trim();
+        if (seen.has(repoId)) return;
+        seen.add(repoId);
+        const nameKey = source.name_key || (source.is_official ? 'official' : source.is_loose ? 'loose_repo' : 'custom');
+        const name = nameKey === 'official'
+          ? t('page.settings.repo.official')
+          : nameKey === 'loose_repo'
+            ? t('page.settings.repo.loose_repo')
+            : (typeof source.name === 'string' && source.name.trim()
+              ? source.name.trim()
+              : t('page.settings.repo.custom'));
+        const label = name === repoId ? repoId : `${name} (${repoId})`;
+        sources.push({ key: repoId, label, repo_id: repoId, name });
+      });
+      setBindSources(sources);
+      const current = sources.find((s) => s.repo_id === plugin.repository?.repo_id);
+      setBindSourceKey(current ? current.key : (sources[0]?.key || ''));
+    } catch {
+      notify(t('plugins.origin.load_sources_failed'), 'error');
+      setShowBindModal(false);
+    } finally {
+      setLoadingBindSources(false);
+    }
+  };
+
+  const confirmBind = async () => {
+    if (!bindTargetPlugin) return;
+    const source = bindSources.find((s) => s.key === bindSourceKey);
+    if (!source) {
+      notify(t('plugins.origin.no_sources'), 'error');
+      return;
+    }
+    setBinding(true);
+    try {
+      await api.post(`/plugins/${encodeURIComponent(bindTargetPlugin.id)}/repository`, {
+        repo_id: source.repo_id
+      });
+      notify(t('plugins.origin.bind_success', { pluginId: bindTargetPlugin.id }), 'success');
+      setShowBindModal(false);
+      fetchPlugins();
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const detail = err.response?.data?.message || err.message || '';
+      notify(
+        detail
+          ? t('plugins.origin.bind_failed_prefix', { message: detail })
+          : t('plugins.origin.bind_failed'),
+        'error'
+      );
+    } finally {
+      setBinding(false);
+    }
+  };
+
+  const confirmUnbind = async () => {
+    if (!bindTargetPlugin) return;
+    setBinding(true);
+    try {
+      await api.delete(`/plugins/${encodeURIComponent(bindTargetPlugin.id)}/repository`);
+      notify(t('plugins.origin.unbind_success', { pluginId: bindTargetPlugin.id }), 'success');
+      setShowBindModal(false);
+      fetchPlugins();
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const detail = err.response?.data?.message || err.message || '';
+      notify(
+        detail
+          ? t('plugins.origin.unbind_failed_prefix', { message: detail })
+          : t('plugins.origin.unbind_failed'),
+        'error'
+      );
+    } finally {
+      setBinding(false);
     }
   };
 
@@ -806,6 +943,8 @@ const LocalPlugins: React.FC = () => {
                 onUpdate={handleUpdate}
                 onConfig={openConfig}
                 onVersions={openVersions}
+                onBind={openBindModal}
+                canBind={Boolean(isAdmin)}
                 getLocalizedDescription={getLocalizedDescription}
               />
             ))}
@@ -1067,6 +1206,77 @@ const LocalPlugins: React.FC = () => {
         </div>
       </Modal>
 
+      {/* Origin Binding Modal */}
+      <Modal
+        isOpen={showBindModal}
+        onClose={() => !binding && setShowBindModal(false)}
+        title={t('plugins.origin.modal_title', { pluginId: bindTargetPlugin?.id || '' })}
+      >
+        <div className="space-y-5">
+          <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl space-y-2">
+            <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              {t('plugins.origin.current_status')}：
+              {t(`plugins.origin.${bindTargetPlugin?.origin_status || 'unknown'}`)}
+              {bindTargetPlugin?.origin_label ? ` · ${bindTargetPlugin.origin_label}` : ''}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {t('plugins.origin.tip')}
+            </p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              {t('plugins.origin.select_source')}
+            </label>
+            {loadingBindSources ? (
+              <div className="flex items-center gap-2 text-sm text-slate-500">
+                <Loader2 size={16} className="animate-spin" />
+                {t('common.loading')}
+              </div>
+            ) : bindSources.length > 0 ? (
+              <div className={binding ? 'pointer-events-none opacity-60' : ''}>
+                <NiceSelect
+                  value={bindSourceKey}
+                  onChange={setBindSourceKey}
+                  options={bindSources.map((source) => ({
+                    value: source.key,
+                    label: source.label,
+                  }))}
+                />
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500">{t('plugins.origin.no_sources')}</p>
+            )}
+          </div>
+          <div className="flex gap-3 pt-2">
+            <button
+              onClick={() => setShowBindModal(false)}
+              disabled={binding}
+              className="flex-1 px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl transition-colors font-semibold disabled:opacity-50"
+            >
+              {t('common.cancel')}
+            </button>
+            {bindTargetPlugin?.origin_status === 'bound' && (
+              <button
+                onClick={confirmUnbind}
+                disabled={binding}
+                className="flex-1 px-4 py-2.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl transition-colors font-semibold disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <Unlink size={16} />
+                {t('plugins.origin.unbind')}
+              </button>
+            )}
+            <button
+              onClick={confirmBind}
+              disabled={binding || loadingBindSources || !bindSources.length}
+              className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-colors font-semibold disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {binding ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}
+              {t('plugins.origin.confirm_bind')}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       <VersionSelectModal
         isOpen={showVersionModal}
         onClose={() => setShowVersionModal(false)}
@@ -1123,11 +1333,36 @@ const PluginCard: React.FC<{
   onUpdate: (p: PluginMetadata) => void;
   onConfig: (p: PluginMetadata) => void;
   onVersions: (p: PluginMetadata) => void;
+  onBind: (p: PluginMetadata) => void;
+  canBind: boolean;
   getLocalizedDescription: (desc: string | PluginDescription) => string;
-}> = ({ plugin, t, onToggle, onReload, onUninstall, onUpdate, onConfig, onVersions, getLocalizedDescription }) => {
+}> = ({ plugin, t, onToggle, onReload, onUninstall, onUpdate, onConfig, onVersions, onBind, canBind, getLocalizedDescription }) => {
   const isLoaded = plugin.status === 'loaded';
   const hasUpdate = plugin.version_latest && plugin.version && plugin.version !== plugin.version_latest;
   const isSelfWebUI = plugin.id === 'guguwebui';
+  const originStatus = plugin.origin_status || 'unknown';
+  const originInfo = {
+    verified: {
+      icon: ShieldCheck,
+      tone: 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400',
+    },
+    bound: {
+      icon: Link2,
+      tone: 'bg-sky-50 dark:bg-sky-900/20 text-sky-600 dark:text-sky-400',
+    },
+    inferred: {
+      icon: Info,
+      tone: 'bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400',
+    },
+    unknown: {
+      icon: HelpCircle,
+      tone: 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400',
+    },
+  }[originStatus] || {
+    icon: HelpCircle,
+    tone: 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400',
+  };
+  const OriginIcon = originInfo.icon;
 
   const statusInfo = {
     loaded: { color: 'text-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 border-emerald-100 dark:border-emerald-500/20', icon: CheckCircle2 },
@@ -1218,6 +1453,26 @@ const PluginCard: React.FC<{
               <Download size={14} />
               {plugin.repository.name}
             </div>
+          )}
+          <div
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs ${originInfo.tone}`}
+            title={plugin.origin_label || undefined}
+          >
+            <OriginIcon size={14} />
+            {t(`plugins.origin.${originStatus}`)}
+            {plugin.origin_label && originStatus !== 'unknown' && (
+              <span className="opacity-75">· {plugin.origin_label}</span>
+            )}
+          </div>
+          {canBind && !isSelfWebUI && plugin.id !== 'pim_helper' && (
+            <button
+              onClick={() => onBind(plugin)}
+              className="flex items-center gap-1 px-2.5 py-1 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg text-xs hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              title={t('plugins.origin.bind')}
+            >
+              <Link2 size={14} />
+              {t('plugins.origin.bind')}
+            </button>
           )}
         </div>
       </div>

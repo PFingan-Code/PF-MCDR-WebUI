@@ -1,0 +1,20 @@
+{
+  "mcdreforged.plugin.json": "c1ddf854c96194a41a45f9b6ef97ecf2fac8bad055b1ca1508e17a119d478a0c",
+  "pim_helper/__init__.py": "6be977c05746727921567b7fda7beb5f1fbf317d291533dc6aba3e4eacf73641",
+  "pim_helper/contract.py": "a61e75c1f2a3303e9ab062b22dad2cc68f11972643394860c0c22f59be84a37d",
+  "pim_helper/inventory.py": "5ba916d4792a76faeb61a44a664776c874d1df69a47641a70f7de5b3b03d9540",
+  "pim_helper/solver.py": "617e3d465ab1aa270a394cd850c69afaec8df45dd47665196921b34499b31241",
+  "pim_helper/plans.py": "fa60318b1f07e1ba41210fe9fb74bcf00f0b70839ec7b552c86563aae83fa345",
+  "pim_helper/tasks.py": "a95b6cdf119cffda247f2dc7b59c59c9ee1f09b695a3cda72ab73a741d0f7f1c",
+  "pim_helper/executor.py": "1f86756a00fb1e8d0409bb6eb3929e53985af1f7ae80983f860fa46c63e05fa7",
+  "pim_helper/provenance.py": "7c5682deed932ce9f89b88b13133607323cb60b5041d34de918bc01a47ba613a",
+  "pim_helper/bindings.py": "fd64674887ffa1ac5ecbcf049a9b00265b7ef6b7abb5abcf719c385dccc72ff4",
+  "pim_helper/state_db.py": "554424b15d46edcc1bf1d9a0752abd8592ccbdf55cdc7c99af8c6076154fa2e9",
+  "pim_helper/service.py": "cad2aae373c89ceb5dd7db07e4179e5c4b056d364c85b7e3759b991b0c656a9e",
+  "pim_helper/catalogue.py": "4ba446d8170417e9b5a218f2fbe953d4561c2f733f8a0fc3a04ca4409525e1a2",
+  "pim_helper/repositories.py": "5c856dfab51388108a1f84e78e62adb0d6da9218867d31c47d62ffabb9c9ab52",
+  "pim_helper/transport.py": "ca00e8fc244e9308fd228bfc493e13766b0ff7272ce0099e5ae18a3c18385ecb",
+  "pim_helper/github_releases.py": "495f6ddd2ac115161419ccf0450ea7277c3a1e48c6483f907815cf26c1ad343e",
+  "pim_helper/commands.py": "f1c081ac8a09d08a69881674fcb7c50e55cbee572a448d93d2e91a34f6656f49",
+  "pim_helper/locales.py": "49009236a2f8d23b60e200fffdb5b9e34918e75680cb602736c49d54ed45d6ee"
+}

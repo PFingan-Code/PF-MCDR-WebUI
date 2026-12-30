@@ -27,34 +27,34 @@ def compare_versions(a, b):
     return 0
 
 
-def check_repository_cache(server):
-    from guguwebui.PIM import PIMHelper
+def check_repository_cache(server, gateway=None):
+    """后台预热已登记仓库缓存：统一经 PIM v2 网关，不直接使用旧安装器。"""
     try:
-        pim_helper = PIMHelper(server)
-        cache_dir = pim_helper.get_temp_dir()
-        cache_file = os.path.join(cache_dir, "everything_slim.json")
-
-        class CacheCheckSource:
-            def __init__(self, server): self.server = server
-
-            def reply(self, message): self.server.logger.info(f"[仓库缓存] {message}")
-
-            def get_server(self): return self.server
-
-        source = CacheCheckSource(server)
-        if not os.path.exists(cache_file):
-            server.logger.info("插件仓库缓存不存在，尝试下载")
-            pim_helper.get_cata_meta(source, ignore_ttl=False)
-            if os.path.exists(cache_file):
-                server.logger.info("插件仓库缓存已成功下载")
-            else:
-                server.logger.warning("插件仓库缓存下载可能失败，但这是正常的，请参考日志了解详情")
-                server.logger.info("WebUI将使用PIM模块的下载失败缓存机制，在15分钟内不会重复尝试下载失败的仓库")
-        else:
-            server.logger.debug("插件仓库缓存已存在")
+        if gateway is None:
+            try:
+                from guguwebui.web_server import app
+                gateway = getattr(app.state, "pim_gateway", None)
+            except Exception:
+                gateway = None
+        if gateway is None:
+            server.logger.debug("PIM 网关未就绪，跳过仓库缓存预热")
+            return
+        repositories = gateway.list_repositories()
+        if 'error' in repositories:
+            server.logger.warning(f"检查仓库缓存时出错: {repositories['error']}")
+            return
+        for repo in repositories.get('items') or []:
+            repo_id = repo.get('repo_id')
+            if not repo_id:
+                continue
+            try:
+                result = gateway.search(repo_id, q='', offset=0, limit=1)
+                if 'error' in result:
+                    server.logger.warning(f"仓库 {repo_id} 缓存预热失败: {result['error']}")
+            except Exception as exc:
+                server.logger.warning(f"仓库 {repo_id} 缓存预热失败: {exc}")
     except Exception as e:
         server.logger.error(f"检查仓库缓存时出错: {e}")
-
 
 def __copyFile(server, path, target_path):
     target_path = Path(target_path)

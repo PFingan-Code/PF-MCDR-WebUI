@@ -136,6 +136,27 @@
             "page_not_found": "Plugin web page registration not found",
             "load_page_failed": "Failed to load plugin web page"
         },
+        "origin": {
+            "verified": "Verified",
+            "bound": "Manually bound",
+            "inferred": "Inferred",
+            "unknown": "Origin unknown",
+            "bind": "Bind origin",
+            "unbind": "Unbind",
+            "modal_title": "Bind plugin origin - {{pluginId}}",
+            "current_status": "Current origin status",
+            "tip": "Binding only affects origin display and update checks; install and update still go through PIM preview and verification.",
+            "select_source": "Select a registered source",
+            "no_sources": "No registered sources are available",
+            "load_sources_failed": "Failed to load registered sources",
+            "confirm_bind": "Confirm binding",
+            "bind_success": "Bound origin for plugin {{pluginId}}",
+            "bind_failed": "Failed to bind plugin origin",
+            "bind_failed_prefix": "Failed to bind plugin origin: {{message}}",
+            "unbind_success": "Removed origin binding for plugin {{pluginId}}",
+            "unbind_failed": "Failed to remove plugin origin binding",
+            "unbind_failed_prefix": "Failed to remove plugin origin binding: {{message}}"
+        },
         "config_modal": {
             "title": "Plugin Config",
             "available_configs": "Available Config Files",
@@ -192,6 +213,11 @@
         }
     },
     "page": {
+        "404": {
+            "title": "404 - Page Not Found",
+            "description": "Sorry, the page you visited does not exist or is unavailable.",
+            "back_home": "Back to Home"
+        },
         "index": {
             "start": "Start",
             "restart": "Restart",
@@ -473,11 +499,6 @@
             "group_load": "Load",
             "group_network": "Network"
         },
-        "404": {
-            "title": "404 - Page Not Found",
-            "description": "Sorry, the page you visited does not exist or is unavailable.",
-            "back_home": "Back to Home"
-        },
         "chat": {
             "header_title": "Server Chat",
             "kick_confirm": "Are you sure you want to kick player {{name}} from the server?",
@@ -665,7 +686,11 @@
                 "pim_install_failed_prefix": "Installation failed: ",
                 "pim_install_error_prefix": "Installation error: ",
                 "ai_save_success": "AI configuration saved successfully",
-                "public_chat_save_success": "Chat page settings saved successfully"
+                "public_chat_save_success": "Chat page settings saved successfully",
+                "icp_required": "Filing number and link are required",
+                "icp_limit": "You can add at most two filing records",
+                "icp_added_tip": "Filing record added. Click Save to apply the configuration",
+                "icp_deleted_tip": "Filing record deleted. Click Save to apply the configuration"
             },
             "multi_server": {
                 "title": "Multi-server Panel Merge",
@@ -859,7 +884,14 @@
                 "title": "PIM Standalone Plugin",
                 "install_title": "Install PIM as standalone plugin",
                 "installed_tip": "PIM is installed as a standalone plugin. You can manage it in the plugin management page.",
-                "desc": "Run the WebUI Plugin Installation Manager (PIM) as a standalone plugin to provide installation support for other plugins. If you are not sure what this is, please do not install it."
+                "desc": "Run the WebUI Plugin Installation Manager (PIM) as a standalone plugin to provide installation support for other plugins. If you are not sure what this is, please do not install it.",
+                "provider_line": "Currently using {{provider}}",
+                "provider_embedded": "embedded PIM",
+                "provider_external": "external PIM",
+                "external_version": "External version {{version}}",
+                "bundle_version": "Bundled version {{version}}",
+                "recovery_required_tip": "Pending manual recovery items exist; resolve them before changing plugins.",
+                "read_only_tip": "PIM is currently read-only; check the external plugin version or connection."
             },
             "totp": {
                 "title": "Two-factor authentication",
@@ -1142,7 +1174,81 @@
                 "telemetry": "Telemetry (usage statistics reporting)",
                 "plugin_pip_install_extra_args": "Additional arguments passed to pip when installing plugin Python dependencies",
                 "http_proxy": "http_proxy",
-                "https_proxy": "https_proxy"
+                "https_proxy": "https_proxy",
+                "start_yaml": "If a command contains characters that YAML dislikes (such as \" or \\), see for details:"
+            },
+            "rcon": {
+                "title": "RCON",
+                "desc": "When RCON is enabled, MCDR connects to the Minecraft RCON server after it starts, allowing plugins to send commands to the server via RCON.",
+                "enable": "Enable RCON",
+                "enable_tip": "Default: false",
+                "address": "RCON address",
+                "address_tip": "Default: 127.0.0.1",
+                "port": "RCON port",
+                "port_tip": "Default: 25575",
+                "password": "RCON password",
+                "password_tip": "Default: password",
+                "setup_button": "Enable RCON automatically",
+                "setting_up": "Configuring...",
+                "setup_modal_title": "Enable RCON automatically",
+                "setup_description": "The following RCON settings will be applied to MC and MCDR:",
+                "setup_ip": "Address: 127.0.0.1",
+                "setup_port": "Port: server port + 1 (incremented automatically if in use)",
+                "setup_password": "Password: randomly generated (16 alphanumeric characters)",
+                "setup_warning": "RCON configuration takes effect after restarting the server",
+                "setup_confirm": "Confirm setup",
+                "restart_modal_title": "Restart server",
+                "setup_success": "Configured successfully!",
+                "config_host": "Address",
+                "config_port": "Port",
+                "config_password": "Password",
+                "restart_question": "Restart the server now to apply the RCON configuration?",
+                "restart_note": "You can also restart the server manually later",
+                "restart_later": "Restart later",
+                "restart_now": "Restart now",
+                "restarting": "Restarting...",
+                "setup_success_msg": "RCON has been enabled successfully",
+                "setup_failed_prefix": "RCON setup failed: ",
+                "setup_error": "Error while setting up RCON",
+                "restart_success": "Server restart command sent",
+                "restart_failed_prefix": "Failed to restart the server: ",
+                "restart_error": "Error while restarting the server"
+            },
+            "debug": {
+                "title": "Debug log mode",
+                "desc": "Set all to true to enable every debug output. You can also enable individual options for specific debug output. All default to false (off).",
+                "all": "All",
+                "all_tip": "Enable all debug log output",
+                "mcdr": "MCDR internal log",
+                "handler": "Server handler log",
+                "reactor": "Info reactor log",
+                "plugin": "Plugin log",
+                "permission": "Permission log",
+                "command": "Command handler log",
+                "task_executor": "Task executor log"
+            },
+            "perm": {
+                "title": "MCDR permission configuration",
+                "desc": "MCDReforged uses a permission system to control which commands and features each user can use",
+                "add_player": "Add player",
+                "add_player_placeholder": "Enter a player name and click Add",
+                "default_level": "Default permission level",
+                "default_level_tip": "Default permission level for new players",
+                "level_0": "Guest (level 0)",
+                "level_1": "User (level 1)",
+                "level_2": "Helper (level 2)",
+                "level_3": "Admin (level 3)",
+                "level_4": "Owner (level 4)",
+                "owner": "Owner (level 4, owner)",
+                "owner_tip": "Highest permission. Owner with control over the physical server. Example: server owner",
+                "admin": "Admin (level 3, admin)",
+                "admin_tip": "Administrator with control over MCDR and the Minecraft server. Example: Minecraft OP",
+                "helper": "Helper (level 2, helper)",
+                "helper_tip": "Assistant who can help administrators manage the server. Note: QB has level 2 permission. Example: trusted member",
+                "user": "User (level 1, user)",
+                "user_tip": "Regular player who can play the game. Example: regular player",
+                "guest": "Guest (level 0, guest)",
+                "guest_tip": "Guest who can only view server information. Example: lowest permission, such as visitors or troublemakers"
             }
         },
         "local_plugins": {

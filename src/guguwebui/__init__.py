@@ -317,7 +317,6 @@ def _do_startup(server: PluginServerInterface, generation: int | None = None):
     from fastapi.staticfiles import StaticFiles
 
     from guguwebui.utils.file_util import amount_static_files
-    from guguwebui.utils.mc_util import get_plugins_info
     from guguwebui.utils.server_util import patch_asyncio
     from guguwebui.constant import get_static_path
     from guguwebui.web_server import (DEFALUT_CONFIG, STATIC_PATH,
@@ -363,7 +362,6 @@ def _do_startup(server: PluginServerInterface, generation: int | None = None):
             app, ThreadedUvicorn, uvicorn_module, generation,
         )
 
-    get_plugins_info(app.state.server_interface)
     register_gugubot_system(server)
 
 
@@ -500,7 +498,6 @@ def start_standalone_server(server: PluginServerInterface):
     try:
         import uvicorn
 
-        from .utils.mc_util import get_plugins_info
         from .utils.server_util import ThreadedUvicorn
         from .web_server import DEFALUT_CONFIG, app, init_app
 
@@ -519,7 +516,6 @@ def start_standalone_server(server: PluginServerInterface):
             uvicorn,
             generation,
         )
-        get_plugins_info(app.state.server_interface)
     except Exception as e:
         server.logger.error(f"启动独立服务器失败: {e}")
         raise
@@ -593,7 +589,7 @@ def start_self_update_checker(server: PluginServerInterface):
         time.sleep(10)
         while True:
             try:
-                result = check_self_update(server)
+                result = check_self_update(server, getattr(app.state, "pim_gateway", None))
                 if result.get("available"):
                     latest = result.get("latest")
                     server.logger.info(
@@ -653,6 +649,9 @@ def on_unload(server: PluginServerInterface):
     # 停止服务器状态监控
     try:
         from .web_server import app as gugu_app
+        gateway = getattr(gugu_app.state, "pim_gateway", None)
+        if gateway is not None:
+            gateway.close()
         monitor_service = getattr(gugu_app.state, "monitor_service", None)
         if monitor_service is not None:
             monitor_service.stop()

@@ -75,9 +75,8 @@ interface LocalPlugin {
 }
 
 interface Repository {
+  repo_id: string;
   name: string;
-  url: string;
-  repoId?: number;
 }
 
 interface TaskStatus {
@@ -289,24 +288,29 @@ const OnlinePlugins: React.FC = () => {
     try {
       const resp = await api.get('/web-config', { signal, headers: { 'X-Target-Server': 'local' } });
       const data = unwrapData<{
-        pf_plugin_catalogue_url?: string;
-        mcdr_plugins_url?: string;
-        repositories?: Array<{ name: string; url: string }>;
+        repository_sources?: Array<{
+          repo_id?: string;
+          name?: string;
+          name_key?: string;
+          is_official?: boolean;
+          is_loose?: boolean;
+        }>;
       }>(resp, {});
-      const pfCatalogueUrl = data?.pf_plugin_catalogue_url || '';
-      const repos: Repository[] = [
-        { name: t('page.settings.repo.official'), url: data.mcdr_plugins_url || '', repoId: 0 },
-        { name: t('page.settings.repo.loose_repo'), url: pfCatalogueUrl, repoId: 1 },
-      ];
-      if (data.repositories) {
-        (data.repositories as Array<{ name: string; url: string }>).forEach((r, index) => {
-          if (r?.url && r.url !== pfCatalogueUrl) {
-            repos.push({ name: r.name, url: r.url, repoId: index + 2 });
-          }
+      const sources = Array.isArray(data?.repository_sources) ? data.repository_sources : [];
+      const repos: Repository[] = sources
+        .filter((source) => typeof source?.repo_id === 'string' && source.repo_id)
+        .map((source) => {
+          const repoId = String(source.repo_id);
+          const nameKey = source.name_key || (source.is_official ? 'official' : source.is_loose ? 'loose_repo' : 'custom');
+          const name = nameKey === 'official'
+            ? t('page.settings.repo.official')
+            : nameKey === 'loose_repo'
+              ? t('page.settings.repo.loose_repo')
+              : (source.name || repoId);
+          return { repo_id: repoId, name };
         });
-      }
       setRepositories(repos);
-      setSelectedRepo((prev) => (prev || (repos.length > 0 ? repos[0].url : '')));
+      setSelectedRepo((prev) => (repos.some((repo) => repo.repo_id === prev) ? prev : (repos[0]?.repo_id || '')));
     } catch (error: unknown) {
       // 忽略取消的请求错误
       const meta = getErrorMeta(error)
@@ -322,7 +326,7 @@ const OnlinePlugins: React.FC = () => {
     await fetchLocalPlugins(signal);
     try {
       const resp = await api.get('/plugins/online', {
-        params: { repo_url: selectedRepo || undefined },
+        params: { repo_id: selectedRepo || undefined },
         headers: { 'X-Target-Server': 'local' },
         signal
       });
@@ -377,9 +381,9 @@ const OnlinePlugins: React.FC = () => {
     const params = new URLSearchParams(searchKey);
     const repoParam = params.get('repo');
     if (repoParam) {
-      const match = repositories.find((r) => r.url === repoParam);
+      const match = repositories.find((r) => r.repo_id === repoParam);
       if (match) {
-        setSelectedRepo(repoParam);
+        setSelectedRepo(match.repo_id);
       } else {
         setSearchParams(
           (prev) => {
@@ -581,7 +585,7 @@ const OnlinePlugins: React.FC = () => {
     try {
       const resp = await api.post(`/plugins/${encodeURIComponent(pluginId)}/install`, {
         version: version || undefined,
-        repo_url: selectedRepo || undefined
+        repo_id: selectedRepo || undefined
       });
       const taskId = unwrapData<{ task_id?: string } | null>(resp, null)?.task_id;
       if (taskId) {
@@ -595,8 +599,15 @@ const OnlinePlugins: React.FC = () => {
       } else {
         notify(t('plugins.msg.install_failed'), 'error');
       }
-    } catch (error) {
-      notify(t('plugins.msg.install_failed'), 'error');
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const detail = err.response?.data?.message || err.message || '';
+      notify(
+        detail
+          ? t('plugins.msg.install_failed_prefix', { message: detail })
+          : t('plugins.msg.install_failed'),
+        'error'
+      );
     }
   };
 
@@ -620,7 +631,7 @@ const OnlinePlugins: React.FC = () => {
     setShowVersionModal(true);
     try {
       const resp = await api.get(`/plugins/${encodeURIComponent(plugin.id)}/versions`, {
-        params: { repo_url: selectedRepo || undefined }
+        params: { repo_id: selectedRepo || undefined }
       });
       const backendVersions = unwrapData<{ versions?: Array<Record<string, unknown>> }>(resp, {}).versions || [];
       const versions = backendVersions.map((v) => ({
@@ -862,18 +873,18 @@ const OnlinePlugins: React.FC = () => {
 
   const totalPages = Math.ceil(sortedAndFilteredPlugins.length / itemsPerPage);
 
-  const handleRepoChange = (url: string) => {
-    const repo = repositories.find(r => r.url === url);
+  const handleRepoChange = (repoId: string) => {
+    const repo = repositories.find(r => r.repo_id === repoId);
     const today = new Date().toISOString().slice(0, 10);
     const storedDate = localStorage.getItem('skipRepoWarningDate');
     const skipRepoWarningToday = storedDate === today;
-    if (repo && repo.repoId !== 0 && !skipRepoWarningToday) {
-      setPendingRepo(url);
+    if (repo && repo.repo_id !== 'official' && !skipRepoWarningToday) {
+      setPendingRepo(repoId);
       setShowRepoWarningModal(true);
     } else {
-      setSelectedRepo(url);
+      setSelectedRepo(repoId);
       setCurrentPage(1);
-      applyOnlineUrlPatch({ repo: url, page: null });
+      applyOnlineUrlPatch({ repo: repoId, page: null });
     }
   };
 
@@ -901,7 +912,7 @@ const OnlinePlugins: React.FC = () => {
               value={selectedRepo}
               onChange={(val) => handleRepoChange(val)}
               options={repositories.map((repo) => ({
-                value: repo.url,
+                value: repo.repo_id,
                 label: repo.name,
               }))}
             />

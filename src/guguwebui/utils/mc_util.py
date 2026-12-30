@@ -134,53 +134,9 @@ def get_plugins_info(server_interface):
     ignore_plugin = ["mcdreforged", "python"]
     loaded_metadata, unloaded_metadata, unloaded_plugins, disabled_plugins = load_plugin_info(server_interface)
 
-    def fetch_plugin_versions():
-        try:
-            from guguwebui.PIM import PIMHelper
-            from guguwebui.constant import DEFALUT_CONFIG, collect_repository_urls
-            class DummySource:
-                def reply(self, message): pass
+    # 在线版本与来源由 PIM v2 网关批量查询，本地列表不再访问旧安装器或网络。
+    plugin_versions = {}
 
-                @staticmethod
-                def get_server(): return server_interface
-
-            pim_helper = PIMHelper(server_interface)
-            dummy_source = DummySource()
-
-            # 多仓库版本检查：官方仓库 + config.repositories
-            # 保持体验一致：优先使用官方仓库的 latest_version；第三方仓库只在官方缺失时填充。
-            config = {}
-            try:
-                config = server_interface.load_config_simple(
-                    "config.json", DEFALUT_CONFIG, echo_in_console=False
-                )
-            except Exception:
-                config = {}
-
-            # R1: 复用统一的仓库列表组装（官方 + PF + 自定义仓库）
-            repos = collect_repository_urls(config)
-
-            plugin_versions = {}
-            for repo_url in repos:
-                try:
-                    cata_meta = pim_helper.get_cata_meta(
-                        dummy_source, ignore_ttl=False, repo_url=repo_url
-                    )
-                    if not cata_meta:
-                        continue
-                    plugins = cata_meta.get_plugins()
-                    # 若已存在则跳过：保持官方优先
-                    for plugin_id, plugin_data in plugins.items():
-                        if plugin_id not in plugin_versions:
-                            plugin_versions[plugin_id] = plugin_data.latest_version
-                except Exception:
-                    continue
-
-            return plugin_versions
-        except Exception:
-            return {}
-
-    plugin_versions = fetch_plugin_versions()
     respond = []
     import copy
 
@@ -629,44 +585,52 @@ def detect_plugin_format(server) -> str:
         return "unknown"
 
 
-def check_self_update(server):
-    """检查 WebUI 插件自身是否有更新"""
+def check_self_update(server, gateway=None):
+    """检查 WebUI 插件自身是否有更新；统一经 PIM v2 网关查询官方来源。"""
     try:
         from packaging.version import parse as parse_version
 
-        from guguwebui.PIM import PIMHelper
-        try:
-            plugins = get_plugins_info(server)
-            current_version = None
-            for p in plugins:
-                if p.get("id") == "guguwebui":
-                    current_version = str(p.get("version") or "1.0.0")
-                    break
-            if not current_version:
-                current_version = get_plugin_version()
-        except Exception:
+        plugins = get_plugins_info(server)
+        current_version = None
+        for plugin in plugins:
+            if plugin.get("id") == "guguwebui":
+                current_version = str(plugin.get("version") or "1.0.0")
+                break
+        if not current_version:
             current_version = get_plugin_version()
 
-        class DummySource:
-            def reply(self, message): pass
+        if gateway is None:
+            try:
+                from guguwebui.web_server import app
+                gateway = getattr(app.state, "pim_gateway", None)
+            except Exception:
+                gateway = None
+        if gateway is None:
+            return {"available": False, "current": current_version, "error": "pim_unavailable"}
 
-            def get_server(self): return server
+        latest_version = None
+        repositories = gateway.list_repositories()
+        if 'error' in repositories:
+            return {"available": False, "current": current_version, "error": repositories['error']}
+        for repo in repositories.get('items') or []:
+            if repo.get('repo_id') != 'official' and not repo.get('allow_install'):
+                continue
+            page = gateway.search(repo['repo_id'], q='guguwebui', offset=0, limit=50)
+            if 'error' in page:
+                continue
+            for row in page.get('items') or []:
+                if row.get('plugin_id') == 'guguwebui' and row.get('latest_version'):
+                    latest_version = str(row['latest_version'])
+                    break
+            if latest_version:
+                break
 
-        pim_helper = PIMHelper(server)
-        source = DummySource()
-
-        # 仅基于 PIM 默认逻辑（官方仓库）检查“最新版本”
-        meta = pim_helper.get_cata_meta(source)
-        plugin_data = meta.get_plugin_data("guguwebui")
-
-        if plugin_data:
-            latest_version = plugin_data.latest_version
-            if parse_version(latest_version) > parse_version(current_version):
-                return {
-                    "available": True,
-                    "current": current_version,
-                    "latest": latest_version
-                }
+        if latest_version and parse_version(latest_version) > parse_version(current_version):
+            return {
+                "available": True,
+                "current": current_version,
+                "latest": latest_version
+            }
 
         return {"available": False, "current": current_version}
     except Exception as e:
