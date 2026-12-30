@@ -2,6 +2,7 @@
 
 import io
 import socket
+import ssl
 from threading import Event
 from types import SimpleNamespace
 
@@ -16,6 +17,15 @@ URL = 'https://catalogue.example/index'
 def addresses(*ips):
     return [(socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443))
             for ip in ips]
+
+
+def fake_context(wrap_socket):
+    # Python 3.11+ HTTPSConnection.__init__ reads these SSLContext attributes.
+    return SimpleNamespace(
+        verify_mode=ssl.CERT_REQUIRED,
+        check_hostname=True,
+        wrap_socket=wrap_socket,
+    )
 
 
 @pytest.fixture
@@ -43,7 +53,7 @@ def network(monkeypatch):
         return sock
 
     monkeypatch.setattr(transport.socket, 'socket', lambda *args: Socket())
-    monkeypatch.setattr(transport.ssl, 'create_default_context', lambda: SimpleNamespace(wrap_socket=tls))
+    monkeypatch.setattr(transport.ssl, 'create_default_context', lambda: fake_context(tls))
     monkeypatch.setattr(transport.socket, 'getaddrinfo', lambda *args, **kwargs: addresses('93.184.216.34'))
     return requests, results
 
@@ -128,7 +138,7 @@ def test_pinned_tls_accepts_fake_ip_addresses(monkeypatch, ip):
         return sock
 
     monkeypatch.setattr(transport.socket, 'socket', lambda *args: Socket())
-    monkeypatch.setattr(transport.ssl, 'create_default_context', lambda: SimpleNamespace(wrap_socket=tls))
+    monkeypatch.setattr(transport.ssl, 'create_default_context', lambda: fake_context(tls))
     monkeypatch.setattr(transport.socket, 'getaddrinfo', lambda *args, **kwargs: addresses(ip))
     results.append(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]')
     assert transport.fetch_index(URL, 2) == b'[]'
@@ -157,7 +167,7 @@ def test_fake_ip_mixed_with_private_is_still_rejected(monkeypatch):
 
     monkeypatch.setattr(transport.socket, 'socket', lambda *args: Socket())
     monkeypatch.setattr(transport.ssl, 'create_default_context',
-                        lambda: SimpleNamespace(wrap_socket=lambda sock, server_hostname: sock))
+                        lambda: fake_context(lambda sock, server_hostname: sock))
     monkeypatch.setattr(transport.socket, 'getaddrinfo',
                         lambda *args, **kw: addresses('198.18.0.143', '10.0.0.1'))
     results.append(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]')
@@ -191,7 +201,7 @@ def _github_network(monkeypatch, results, hosts):
         return sock
 
     monkeypatch.setattr(transport.socket, 'socket', lambda *args: Socket())
-    monkeypatch.setattr(transport.ssl, 'create_default_context', lambda: SimpleNamespace(wrap_socket=tls))
+    monkeypatch.setattr(transport.ssl, 'create_default_context', lambda: fake_context(tls))
     monkeypatch.setattr(transport.socket, 'getaddrinfo',
                         lambda *args, **kwargs: addresses('93.184.216.34'))
     return requests, sent

@@ -56,6 +56,25 @@ def _deterministic_unique_id(route) -> str:
     return f"{route.name}__{route.path.replace('/', '_')}__{methods}"
 
 
+def _normalize_openapi(value):
+    """消除不同 FastAPI 版本生成的等价 OpenAPI 字段差异。
+
+    FastAPI 0.170+ 会为二进制上传字段额外输出 ``format: binary``，
+    而既有快照只保留 ``contentMediaType``；两者语义一致。
+    """
+    if isinstance(value, dict):
+        normalized = {key: _normalize_openapi(item) for key, item in value.items()}
+        if (
+            normalized.get("contentMediaType") == "application/octet-stream"
+            and normalized.get("format") == "binary"
+        ):
+            normalized.pop("format")
+        return normalized
+    if isinstance(value, list):
+        return [_normalize_openapi(item) for item in value]
+    return value
+
+
 def _build_app() -> FastAPI:
     app = FastAPI(
         title="guguwebui routers snapshot",
@@ -68,7 +87,7 @@ def _build_app() -> FastAPI:
 
 
 def test_openapi_routes_snapshot():
-    schema = _build_app().openapi()
+    schema = _normalize_openapi(_build_app().openapi())
     update = os.environ.get("UPDATE_SNAPSHOT") == "1"
     if update:
         _SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
