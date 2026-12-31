@@ -717,6 +717,31 @@ class PimService:
         total = len(rows)
         return {'items': rows[offset:offset + limit], 'total': total, 'offset': offset, 'limit': limit}
 
+    def _host_clear_history(self, admin, server_id='local'):
+        self._check()
+        username = self._admin_subject(admin)
+        if username is None:
+            return {'error': 'permission_denied'}
+        if not isinstance(server_id, str) or not SAFE_NAME_PATTERN.fullmatch(server_id):
+            return {'error': 'invalid_request'}
+        try:
+            self._ensure_engine()
+        except TaskStoreError as exc:
+            return {'error': exc.code}
+        task_ids = [
+            task['task_id'] for task in self._tasks.all_tasks()
+            if self._visible_task(task, username, server_id) is None
+        ]
+        try:
+            result = self._tasks.clear_history(task_ids)
+        except TaskStoreError as exc:
+            return {'error': exc.code}
+        remaining = sum(
+            1 for task in self._tasks.all_tasks()
+            if self._visible_task(task, username, server_id) is None
+        )
+        return {'cleared': result['cleared'], 'remaining': remaining}
+
     def create_plan(self, request, *, grant=None):
         """第三方插件入口：默认只读，只有管理员登记的提案授权才能生成待批准计划。"""
         self._check()
@@ -789,6 +814,17 @@ class PimService:
 
     def cancel_task(self, task_id, *, grant=None):
         """取消同样只走管理员路径；第三方插件没有强制取消授权。"""
+        self._check()
+        try:
+            plugin_id = validate_proposal_grant(self._root, grant)
+        except PlanError as exc:
+            return {'error': exc.code}
+        if plugin_id is None:
+            return {'error': 'permission_denied'}
+        return {'error': 'admin_required'}
+
+    def clear_history(self, *, grant=None):
+        """第三方插件不能清除管理员任务历史。"""
         self._check()
         try:
             plugin_id = validate_proposal_grant(self._root, grant)

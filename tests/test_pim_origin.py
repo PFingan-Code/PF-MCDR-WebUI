@@ -269,10 +269,24 @@ def test_plugins_version_latest_uses_origin_priority_installability_and_compatib
     service = PluginService(_server(tmp_path), gateway=gateway,
                             config_service=SimpleNamespace(get_config=_config))
     with TestClient(_app(service)) as client:
-        response = client.get('/api/plugins')
+        fast = client.get('/api/plugins')
+        assert fast.status_code == 200, fast.text
+        assert not gateway.calls
+        response = client.get('/api/plugins/update-status')
         assert response.status_code == 200, response.text
-    by_id = {row['id']: row for row in response.json()['data']['plugins']}
+    by_id = {row['plugin_id']: row for row in response.json()['data']['items']}
     assert by_id['verified_p']['version_latest'] == '2.0'
+    assert by_id['verified_p']['origin_status'] == 'verified'
+    assert by_id['verified_p']['origin_repo_id'] == 'pf'
+    assert by_id['verified_p']['repository'] == {
+        'repo_id': 'pf', 'is_official': False, 'name_key': 'loose_repo', 'name': None,
+    }
+    assert by_id['bound_p']['origin_status'] == 'bound'
+    assert by_id['bound_p']['repository']['repo_id'] == CUSTOM_ID
+    assert by_id['inferred_p']['origin_status'] == 'inferred'
+    assert by_id['inferred_p']['repository']['name_key'] == 'official'
+    assert by_id['unknown_p']['origin_status'] == 'unknown'
+    assert by_id['unknown_p']['repository'] is None
     assert by_id['bound_p']['version_latest'] == '3.0'
     assert by_id['inferred_p']['version_latest'] == '4.0'
     assert by_id['pf_only']['version_latest'] == '1.10.0'
@@ -1032,3 +1046,70 @@ def test_pim_status_route_includes_provider_versions_and_recovery(tmp_path, monk
         assert data['provider'] == 'embedded'
         assert data['external_version'] is None
         assert data['recovery_required'] is False
+
+
+def test_update_status_cache_refresh_invalidation_and_pim_unavailable(tmp_path, monkeypatch):
+    gateway = FakeGateway()
+    gateway.search_results = {'official': {'items': [_search_row('demo')]}}
+    gateway.versions_results = {
+        ('official', 'demo'): {'items': [_version('2.0')]},
+        (CUSTOM_ID, 'demo'): {'items': [_version('3.0')]},
+    }
+    gateway.installed_rows = [
+        {'plugin_id': 'demo', 'version': '1.0', 'fingerprint': SHA_A,
+         'repo_id': None, 'loaded': True},
+    ]
+    monkeypatch.setattr(plugin_service_module, 'get_plugins_info',
+                        lambda server: [_plugin('demo')])
+    service = PluginService(_server(tmp_path), gateway=gateway,
+                            config_service=SimpleNamespace(get_config=_config))
+    with TestClient(_app(service)) as client:
+        first = client.get('/api/plugins/update-status')
+        assert first.status_code == 200, first.text
+        data = first.json()['data']
+        assert data['cached'] is False and isinstance(data['checked_at'], int)
+        assert data['items'] == [{
+            'plugin_id': 'demo',
+            'version_latest': '2.0',
+            'repository': {'repo_id': 'official', 'is_official': True,
+                           'name_key': 'official', 'name': None},
+            'origin_status': 'inferred',
+            'origin_label': 'MCDReforged',
+            'origin_repo_id': 'official',
+        }]
+        calls = len(gateway.calls)
+        second = client.get('/api/plugins/update-status')
+        assert second.status_code == 200
+        assert second.json()['data']['cached'] is True
+        assert len(gateway.calls) == calls
+
+        refreshed = client.get('/api/plugins/update-status', params={'refresh': 1})
+        assert refreshed.status_code == 200
+        assert refreshed.json()['data']['cached'] is False
+        assert len(gateway.calls) > calls
+
+        calls = len(gateway.calls)
+        bound = client.post('/api/plugins/demo/repository', json={'repo_id': CUSTOM_ID})
+        assert bound.status_code == 200, bound.text
+        after_bind = client.get('/api/plugins/update-status')
+        assert after_bind.status_code == 200
+        after_data = after_bind.json()['data']
+        assert after_data['cached'] is False
+        assert len(gateway.calls) > calls
+        item = after_data['items'][0]
+        assert item['origin_status'] == 'bound'
+        assert item['origin_repo_id'] == CUSTOM_ID
+        assert item['repository'] == {
+            'repo_id': CUSTOM_ID, 'is_official': False,
+            'name_key': 'custom', 'name': 'Community',
+        }
+        assert item['version_latest'] == '3.0'
+
+        for query in ('?foo=1', '?serverId=a&serverId=b', '?serverId=bad/value'):
+            assert client.get('/api/plugins/update-status' + query).status_code == 422
+        assert client.get('/api/plugins/update-status', params={'refresh': 'bad'}).status_code == 422
+
+    gateway.raise_on.add('list_repositories')
+    with TestClient(_app(service)) as client:
+        failed = client.get('/api/plugins/update-status', params={'refresh': 1})
+        assert failed.status_code == 503 and failed.json()['code'] == 'pim_unavailable'

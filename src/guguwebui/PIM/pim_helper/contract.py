@@ -7,7 +7,7 @@ from collections.abc import Mapping
 API_MAJOR = 2
 CAPABILITIES = ("list_installed", "list_repositories", "search", "versions",
                 "create_plan", "get_plan", "apply_plan", "noop_task",
-                "get_task", "cancel_task", "list_history",
+                "get_task", "cancel_task", "list_history", "clear_history",
                 "wait_task_events", "subscribe", "unsubscribe",
                 "get_recovery", "resolve_recovery",
                 "list_authorizations", "issue_authorization", "revoke_authorization",
@@ -15,7 +15,8 @@ CAPABILITIES = ("list_installed", "list_repositories", "search", "versions",
                 "list_bindings", "bind_origin", "unbind_origin", "get_status")
 QUERY_CAPABILITIES = ("list_repositories", "search", "versions")
 PLAN_CAPABILITIES = ("create_plan", "get_plan", "apply_plan")
-TASK_CAPABILITIES = ("get_task", "cancel_task", "list_history", "wait_task_events")
+TASK_CAPABILITIES = ("get_task", "cancel_task", "list_history", "clear_history",
+                     "wait_task_events")
 EVENT_CAPABILITIES = ("wait_task_events", "subscribe", "unsubscribe")
 RECOVERY_CAPABILITIES = ("get_recovery", "resolve_recovery")
 POLICY_CAPABILITIES = ("list_authorizations", "issue_authorization", "revoke_authorization",
@@ -1132,6 +1133,13 @@ def normalize_task_result(raw, method, params):
             raise ValueError('invalid_task_result')
         return {'items': [normalize_task_snapshot(item) for item in items],
                 'total': total, 'offset': offset, 'limit': limit}
+    if method == 'clear_history':
+        cleared = raw.get('cleared')
+        remaining = raw.get('remaining')
+        if (type(cleared) is not int or cleared < 0
+                or type(remaining) is not int or remaining < 0):
+            raise ValueError('invalid_task_result')
+        return {'cleared': cleared, 'remaining': remaining}
     raise ValueError('invalid_task_result')
 
 

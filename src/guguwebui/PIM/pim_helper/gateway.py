@@ -79,6 +79,11 @@ class PimGateway:
                                      offset=offset, limit=limit, stage=stage, plugin_id=plugin_id)
         return {**result, 'provider': handle.provider, 'generation': handle.generation}
 
+    def clear_history(self, *, admin, server_id='local'):
+        handle = self.manager.acquire()
+        result = handle.clear_history(admin=self._admin_context(admin), server_id=server_id)
+        return {**result, 'provider': handle.provider, 'generation': handle.generation}
+
     def wait_task_events(self, task_id, *, after_seq=0, limit=50, wait=10.0, admin,
                          server_id='local', stop_event=None):
         handle = self.manager.acquire()

@@ -147,6 +147,19 @@ async def api_get_online_plugins(
     return success({"items": plugins_list or []})
 
 
+@router.get("/plugins/update-status", response_model=ApiSuccessEnvelope)
+async def api_get_plugin_update_status(
+    request: Request,
+    refresh: bool = False,
+    _user: dict = Depends(get_current_user),
+):
+    """批量获取本地插件的来源与最新版本信息（不阻塞本地插件列表加载）"""
+    _request_server(request, ('refresh',))
+    data = await asyncio.to_thread(
+        request.app.state.plugin_service.get_update_status, force=refresh)
+    return success(data)
+
+
 @router.get("/plugins/{plugin_id}", response_model=ApiSuccessEnvelope)
 async def get_plugin(
     request: Request,

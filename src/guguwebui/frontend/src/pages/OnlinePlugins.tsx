@@ -36,9 +36,11 @@ import ReactMarkdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import remarkGfm from 'remark-gfm';
 import { NiceSelect } from '../components/NiceSelect';
+import PimTaskButton from '../components/PimTaskButton';
 import { PluginRelationModal } from '../components/PluginRelationModal';
 import { VersionSelectModal } from '../components/VersionSelectModal';
 import { PluginCardSkeleton } from '../components/Skeleton';
+import { usePimTasks } from '../context/PimTaskContext';
 import api, { isCancel, unwrapData } from '../utils/api';
 import { formatEpochDate } from '../utils/format';
 
@@ -77,12 +79,6 @@ interface LocalPlugin {
 interface Repository {
   repo_id: string;
   name: string;
-}
-
-interface TaskStatus {
-  status: string;
-  message: string;
-  all_messages: string[];
 }
 
 interface PluginVersion {
@@ -202,13 +198,8 @@ const OnlinePlugins: React.FC = () => {
   const [showInstallConfirmModal, setShowInstallConfirmModal] = useState(false);
   const [pendingInstallPlugin, setPendingInstallPlugin] = useState<OnlinePlugin | null>(null);
 
-  // 任务状态
-  const [installingTaskId, setInstallingTaskId] = useState<string | null>(null);
-  const [taskProgress, setTaskProgress] = useState<TaskStatus | null>(null);
-  const [showTaskModal, setShowTaskModal] = useState(false);
-  const [operatingPluginId, setOperatingPluginId] = useState<string>('');
+  const { trackTask, openTaskCenter } = usePimTasks();
   const [showRelationModal, setShowRelationModal] = useState(false);
-  const taskPollingRef = useRef(false);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSyncRef = useRef<string>('');
@@ -234,12 +225,12 @@ const OnlinePlugins: React.FC = () => {
   const [notificationMsg, setNotificationMsg] = useState('');
   const [notificationType, setNotificationType] = useState<'success' | 'error' | 'info'>('success');
 
-  const notify = (msg: string, type: 'success' | 'error' | 'info' = 'success') => {
+  const notify = useCallback((msg: string, type: 'success' | 'error' | 'info' = 'success') => {
     setNotificationMsg(msg);
     setNotificationType(type);
     setShowNotification(true);
     setTimeout(() => setShowNotification(false), 3000);
-  };
+  }, []);
 
   const applyOnlineUrlPatch = useCallback(
     (patch: OnlineUrlPatch, replace = false) => {
@@ -323,13 +314,15 @@ const OnlinePlugins: React.FC = () => {
 
   const fetchPlugins = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
-    await fetchLocalPlugins(signal);
     try {
-      const resp = await api.get('/plugins/online', {
-        params: { repo_id: selectedRepo || undefined },
-        headers: { 'X-Target-Server': 'local' },
-        signal
-      });
+      const [, resp] = await Promise.all([
+        fetchLocalPlugins(signal),
+        api.get('/plugins/online', {
+          params: { repo_id: selectedRepo || undefined },
+          headers: { 'X-Target-Server': 'local' },
+          signal
+        }),
+      ]);
       const items = unwrapData<{ items?: OnlinePlugin[] }>(resp, {}).items || [];
       setPlugins(items);
     } catch (error: unknown) {
@@ -343,7 +336,7 @@ const OnlinePlugins: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [selectedRepo, t, fetchLocalPlugins]);
+  }, [selectedRepo, t, fetchLocalPlugins, notify]);
 
   useEffect(() => {
     // 创建 AbortController 用于取消请求
@@ -498,56 +491,6 @@ const OnlinePlugins: React.FC = () => {
     return 'updatable';
   };
 
-  // 轮询任务：若上次请求未完成则跳过本次，稍后再试
-  const pollTaskStatus = useCallback(async (taskId: string) => {
-    if (taskPollingRef.current) {
-      setTimeout(() => pollTaskStatus(taskId), 1000);
-      return;
-    }
-    taskPollingRef.current = true;
-    try {
-      const resp = await api.get(`/pim/tasks/${encodeURIComponent(taskId)}`);
-      const taskInfo = unwrapData<{
-        task_info?: {
-          status?: string;
-          message?: string;
-          all_messages?: string[];
-        }
-      } | null>(resp, null)?.task_info;
-      if (taskInfo) {
-        const status: TaskStatus = {
-          status: taskInfo.status || 'running',
-          message: taskInfo.message || '',
-          all_messages: taskInfo.all_messages || []
-        };
-        setTaskProgress(status);
-        if (status.status === 'completed' || status.status === 'failed') {
-          setInstallingTaskId(null);
-          if (status.status === 'completed') {
-            notify(t('plugins.msg.operation_success', { pluginId: operatingPluginId }), 'success');
-            fetchPlugins(); // 成功后刷新
-          } else {
-            notify(t('plugins.msg.operation_failed_prefix', { pluginId: operatingPluginId, message: status.message }), 'error');
-          }
-        } else {
-          setTimeout(() => pollTaskStatus(taskId), 1000);
-        }
-      } else {
-        setTimeout(() => pollTaskStatus(taskId), 1000);
-      }
-    } catch (error) {
-      setTimeout(() => pollTaskStatus(taskId), 1000);
-    } finally {
-      taskPollingRef.current = false;
-    }
-  }, [operatingPluginId, t, fetchPlugins]);
-
-  useEffect(() => {
-    if (installingTaskId) {
-      pollTaskStatus(installingTaskId);
-    }
-  }, [installingTaskId, pollTaskStatus]);
-
   // 从 README / catalogue 链接中推断 GitHub 仓库地址
   const getGithubRepoUrlFromReadme = (url: string): string => {
     try {
@@ -589,10 +532,17 @@ const OnlinePlugins: React.FC = () => {
       });
       const taskId = unwrapData<{ task_id?: string } | null>(resp, null)?.task_id;
       if (taskId) {
-        setInstallingTaskId(taskId);
-        setOperatingPluginId(pluginId);
-        setTaskProgress(null);
-        setShowTaskModal(true);
+        trackTask(taskId, {
+          onFinished: (task) => {
+            if (task.status === 'completed') {
+              notify(t('plugins.msg.operation_success', { pluginId }), 'success');
+              void fetchPlugins();
+            } else {
+              notify(t('plugins.msg.operation_failed_prefix', { pluginId, message: task.message || '' }), 'error');
+            }
+          },
+        });
+        openTaskCenter(taskId);
         setShowVersionModal(false);
         applyOnlineUrlPatch({ versions: null }, true);
         lastVersionsSyncRef.current = null;
@@ -906,8 +856,8 @@ const OnlinePlugins: React.FC = () => {
             {t('page.online_plugins.title')}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="w-56">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="w-full sm:w-56">
             <NiceSelect
               value={selectedRepo}
               onChange={(val) => handleRepoChange(val)}
@@ -917,6 +867,7 @@ const OnlinePlugins: React.FC = () => {
               }))}
             />
           </div>
+          <PimTaskButton />
           <button
             onClick={() => setShowRelationModal(true)}
             className="flex items-center gap-2 px-3 py-2 bg-purple-50 dark:bg-purple-900/10 text-purple-600 border border-purple-200 dark:border-purple-800/50 rounded-xl hover:bg-purple-100 transition-colors shadow-sm font-semibold text-sm"
@@ -1045,39 +996,6 @@ const OnlinePlugins: React.FC = () => {
           <p className="text-sm text-slate-500">{t('page.online_plugins.empty')}</p>
         </div>
       )}
-
-      {/* Task Progress Modal */}
-      <Modal
-        isOpen={showTaskModal}
-        onClose={() => !installingTaskId && setShowTaskModal(false)}
-        title={t('plugins.install_modal.install_progress') + ': ' + operatingPluginId}
-      >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-slate-600 dark:text-slate-400">
-              {taskProgress && (taskProgress.status === 'completed' || taskProgress.status === 'failed') ? t('plugins.install_modal.completed') : t('plugins.install_modal.processing')}
-            </span>
-          </div>
-          <div className="bg-slate-950 rounded-xl p-4 font-mono text-[10px] text-slate-300 h-60 overflow-y-auto space-y-1 custom-scrollbar shadow-inner">
-            {taskProgress && taskProgress.all_messages.length > 0 ? (
-              taskProgress.all_messages.map((line, i) => (
-                <div key={i} className="break-all whitespace-pre-wrap">{line}</div>
-              ))
-            ) : (
-              <div className="text-slate-500 animate-pulse">{t('plugins.install_modal.waiting_logs')}</div>
-            )}
-          </div>
-          <div className="flex justify-end pt-2">
-            <button
-              disabled={!!installingTaskId}
-              onClick={() => setShowTaskModal(false)}
-              className="px-6 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 rounded-xl transition-colors text-sm font-bold"
-            >
-              {t('common.confirm')}
-            </button>
-          </div>
-        </div>
-      </Modal>
 
       {/* Version Choice Modal */}
       <VersionSelectModal

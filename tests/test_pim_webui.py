@@ -393,8 +393,18 @@ def test_plugins_list_and_old_read_routes(tmp_path, monkeypatch):
         assert listed.status_code == 200, listed.text
         plugins = listed.json()['data']['plugins']
         by_id = {p['id']: p for p in plugins}
-        assert by_id['demo']['version_latest'] == '2.0'
+        assert by_id['demo']['version_latest'] == '1.0'
         assert by_id['other']['version_latest'] == '1.0'
+        assert not [call for call in gateway.calls if call[0] in (
+            'list_repositories', 'search', 'versions', 'list_installed', 'list_bindings')]
+        updates = client.get('/api/plugins/update-status')
+        assert updates.status_code == 200, updates.text
+        update_by_id = {p['plugin_id']: p for p in updates.json()['data']['items']}
+        assert update_by_id['demo']['version_latest'] == '2.0'
+        assert update_by_id['demo']['origin_status'] == 'inferred'
+        assert update_by_id['demo']['origin_repo_id'] == 'official'
+        assert update_by_id['other']['version_latest'] == '1.0'
+        assert update_by_id['other']['origin_status'] == 'unknown'
 
         online = client.get('/api/plugins/online', params={'repo_url': CUSTOM})
         assert online.status_code == 200, online.text

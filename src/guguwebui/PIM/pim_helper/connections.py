@@ -178,6 +178,10 @@ class ConnectionHandle:
         return self._task_call('list_history', {'task_id': None}, admin=admin, server_id=server_id,
                                offset=offset, limit=limit, stage=stage, plugin_id=plugin_id)
 
+    def clear_history(self, *, admin, server_id='local'):
+        return self._task_call('clear_history', {'task_id': None}, wait=15.0,
+                               admin=admin, server_id=server_id)
+
     def wait_task_events(self, task_id, *, after_seq=0, limit=50, wait=10.0, admin,
                          server_id='local', stop_event=None):
         self._check()

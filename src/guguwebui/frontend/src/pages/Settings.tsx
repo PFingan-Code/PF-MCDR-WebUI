@@ -2153,6 +2153,12 @@ const Settings: React.FC = () => {
                 {pimInfo.external_version ? ` · ${t('page.settings.pim.external_version', { version: pimInfo.external_version })}` : ''}
                 {pimInfo.bundle_version ? ` · ${t('page.settings.pim.bundle_version', { version: pimInfo.bundle_version })}` : ''}
               </p>
+              {pimInfo.health && (
+                <p className="text-slate-500 dark:text-slate-400">
+                  {t('page.settings.pim.health_line', { health: pimInfo.health })}
+                  {pimInfo.reason_code ? ` · ${t('page.settings.pim.reason_line', { reason: pimInfo.reason_code })}` : ''}
+                </p>
+              )}
               {pimInfo.recovery_required === true && (
                 <p className="text-rose-600 dark:text-rose-400 font-medium">
                   {t('page.settings.pim.recovery_required_tip')}

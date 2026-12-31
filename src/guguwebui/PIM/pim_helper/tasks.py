@@ -795,6 +795,54 @@ class TaskStore:
 
         return self._mutate(mutate, skip_if_read_only=True)
 
+    def clear_history(self, task_ids=None):
+        """清除已终结且不涉及待恢复事务的任务、事件与已完成事务。"""
+        if task_ids is not None:
+            if not isinstance(task_ids, (list, tuple, set, frozenset)):
+                raise TaskStoreError('invalid_request')
+            selected = set()
+            for task_id in task_ids:
+                if not isinstance(task_id, str) or not TASK_ID_PATTERN.fullmatch(task_id):
+                    raise TaskStoreError('invalid_request')
+                selected.add(task_id)
+        else:
+            selected = None
+
+        def mutate(conn):
+            tasks = dict(self._tasks)
+            cancel = dict(self._cancel)
+            events = {key: list(value) for key, value in self._events.items()}
+            transactions = dict(self._transactions)
+            by_task = {}
+            for tx_id, tx in transactions.items():
+                by_task.setdefault(tx.get('task_id'), []).append(tx_id)
+            removed = []
+            for task_id, task in self._tasks.items():
+                if selected is not None and task_id not in selected:
+                    continue
+                if (task['stage'] not in TASK_TERMINAL_STATUSES
+                        or task['stage'] == 'recovery_required'):
+                    continue
+                tx_ids = by_task.get(task_id, [])
+                safe_states = {'rolled_back', 'cancelled', 'resolved'}
+                if task['stage'] == 'succeeded':
+                    safe_states.add('committed')
+                if any(transactions[tx_id].get('state') not in safe_states for tx_id in tx_ids):
+                    continue
+                removed.append(task_id)
+            if not removed:
+                return {'cleared': 0}
+            for task_id in removed:
+                tasks.pop(task_id, None)
+                cancel.pop(task_id, None)
+                events.pop(task_id, None)
+                for tx_id in by_task.get(task_id, []):
+                    transactions.pop(tx_id, None)
+            self._write_conn(conn, tasks, cancel, events, transactions)
+            return {'cleared': len(removed)}
+
+        return self._mutate(mutate)
+
     def save_transaction(self, tx):
         tx_id = tx.get('tx_id') if isinstance(tx, dict) else None
         if not _valid_transaction(tx_id, tx):

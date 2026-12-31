@@ -210,7 +210,8 @@
             "updating": "Updating...",
             "success": "Update command sent, plugin will restart",
             "failed": "Update failed"
-        }
+        },
+        "update_checking": "Checking sources and updates..."
     },
     "page": {
         "404": {
@@ -891,7 +892,9 @@
                 "external_version": "External version {{version}}",
                 "bundle_version": "Bundled version {{version}}",
                 "recovery_required_tip": "Pending manual recovery items exist; resolve them before changing plugins.",
-                "read_only_tip": "PIM is currently read-only; check the external plugin version or connection."
+                "read_only_tip": "PIM is currently read-only; check the external plugin version or connection.",
+                "health_line": "PIM connection health: {{health}}",
+                "reason_line": "Reason: {{reason}}"
             },
             "totp": {
                 "title": "Two-factor authentication",
@@ -1393,5 +1396,221 @@
         "system": "System",
         "dark": "Dark",
         "light": "Light"
+    },
+    "pim_tasks": {
+        "button": {
+            "title": "Task Center",
+            "idle": "Idle",
+            "running_single": "Running · {{progress}}%",
+            "running_many": "{{count}} running · {{progress}}%",
+            "running_single_plain": "Running",
+            "running_many_plain": "{{count}} running",
+            "recovery": "Recovery {{count}}",
+            "failed": "Failed {{count}}"
+        },
+        "drawer": {
+            "title": "Task Center",
+            "subtitle": "{{count}} tasks",
+            "mark_all_read": "Mark all read"
+        },
+        "filters": {
+            "all": "All",
+            "active": "Active",
+            "failed": "Failed",
+            "recovery": "Recovery"
+        },
+        "stages": {
+            "queued": "Queued",
+            "preparing": "Preparing",
+            "applying": "Applying",
+            "verifying": "Verifying",
+            "succeeded": "Succeeded",
+            "blocked": "Blocked",
+            "cancelled": "Cancelled",
+            "failed": "Failed",
+            "rolling_back": "Rolling back",
+            "rolled_back": "Rolled back",
+            "recovery_required": "Recovery required"
+        },
+        "actions": {
+            "install": "Install",
+            "update": "Update",
+            "uninstall": "Uninstall",
+            "enable": "Enable",
+            "disable": "Disable",
+            "reload": "Reload"
+        },
+        "item_actions": {
+            "install": "Install",
+            "replace": "Replace",
+            "downgrade": "Downgrade",
+            "disable": "Disable",
+            "enable": "Enable",
+            "quarantine": "Quarantine",
+            "reload": "Reload",
+            "restart": "Restart"
+        },
+        "item_statuses": {
+            "pending": "Pending",
+            "running": "Running",
+            "succeeded": "Succeeded",
+            "failed": "Failed",
+            "skipped": "Skipped",
+            "rolled_back": "Rolled back"
+        },
+        "events": {
+            "queued": "Queued",
+            "preparing": "Preparing",
+            "prepared": "Prepared",
+            "cancel_requested": "Cancel requested",
+            "cancelled": "Cancelled",
+            "locked": "Write lock acquired",
+            "backup_done": "Backup complete",
+            "applying": "Applying",
+            "item_started": "Processing plugin",
+            "item_done": "Plugin processed",
+            "item_failed": "Plugin failed",
+            "applied": "Applied",
+            "verifying": "Verifying",
+            "verified": "Verified",
+            "committing": "Committing",
+            "succeeded": "Succeeded",
+            "failed": "Failed",
+            "rolling_back": "Rolling back",
+            "rolled_back": "Rolled back",
+            "recovery_started": "Recovery started",
+            "recovered": "Recovered",
+            "recovery_required": "Recovery required",
+            "recovery_resolved": "Recovery resolved",
+            "warning": "Warning"
+        },
+        "messages": {
+            "waiting": "Waiting for PIM task status..."
+        },
+        "unknown": "Unknown",
+        "list": {
+            "empty": "No tasks",
+            "warnings": "{{count}} warnings",
+            "unread": "Unread"
+        },
+        "detail": {
+            "title": "Task Details",
+            "back": "Back to task list",
+            "cancel_task": "Cancel Task",
+            "error_title": "Error",
+            "copy": "Copy error",
+            "task_id": "Task ID",
+            "plan_id": "Plan ID",
+            "started_at": "Started",
+            "finished_at": "Finished",
+            "updated_at": "Updated",
+            "executor": "Executor",
+            "operator": "Initiator / Approver",
+            "items_title": "Item Results ({{count}})",
+            "no_items": "No item results",
+            "warnings_title": "Warnings ({{count}})",
+            "events_title": "Event Timeline ({{count}})",
+            "live": "Live",
+            "waiting_events": "Waiting for new events...",
+            "no_events": "No events",
+            "messages_title": "Processing Log",
+            "item_error_line": "Plugin {{pluginId}}: {{message}}",
+            "warning_prefix": "Warning: ",
+            "logs_title": "Processing Log ({{count}} lines)"
+        },
+        "recovery": {
+            "title": "Pending Recovery Items",
+            "hidden": "{{count}} more items are hidden for this account",
+            "state_line": "Recovery state: {{state}}",
+            "instructions_title": "Suggested Steps",
+            "entries_title": "Files and Runtime",
+            "backup_state": "Backup: {{present}} · Match: {{matches}}",
+            "yes": "Yes",
+            "no": "No",
+            "backup_summary": "Backups {{matched}}/{{count}} matched ({{missing}} missing)",
+            "quarantine_summary": "Quarantine {{matched}}/{{count}} matched ({{missing}} missing)",
+            "staging_present": "Staging leftovers present",
+            "admin_only": "Only administrators can resolve recovery items",
+            "actions": {
+                "mark_resolved": "Mark Resolved",
+                "cleanup_only": "Cleanup Only",
+                "cancel_unchanged": "Cancel Unchanged"
+            },
+            "states": {
+                "none": "None",
+                "pending": "Pending",
+                "completed": "Completed",
+                "failed": "Failed",
+                "resolved": "Resolved"
+            },
+            "classifications": {
+                "uncertain": "Uncertain",
+                "partial_change": "Partial change",
+                "unchanged_cancellable": "Unchanged, cancellable",
+                "committed_cleanup": "Committed, cleanup only",
+                "no_transaction": "No write-ahead transaction"
+            },
+            "instructions": {
+                "stop_server_check_files": "Stop the server and verify plugin files",
+                "verify_plugin_files": "Verify plugin file versions and fingerprints",
+                "compare_fingerprints": "Compare current files with backup/quarantine fingerprints",
+                "backup_available_for_restore": "Old files can be restored from backup",
+                "do_not_assume_success": "Do not assume the operation succeeded",
+                "safe_to_cancel_unchanged": "State is unchanged; safe to cancel",
+                "cleanup_only_after_verify": "Verify state, then clean up leftovers only",
+                "mark_resolved_after_check": "Mark resolved only after manual verification"
+            },
+            "uncertain_reasons": {
+                "file_state": "File state uncertain",
+                "backup_mismatch": "Backup mismatch",
+                "quarantine_mismatch": "Quarantine mismatch",
+                "runtime": "Runtime state uncertain"
+            }
+        },
+        "confirm": {
+            "cancel_title": "Cancel Task",
+            "cancel_message": "Cancel the {{action}} task for plugin {{pluginId}}? Tasks that already started writing will stop at the next safety checkpoint.",
+            "cancel_confirm": "Cancel Task",
+            "recovery_title": "Resolve Recovery Item",
+            "recovery_message": "Apply \"{{action}}\" to plugin {{pluginId}} ({{classification}}). Make sure manual verification is complete; this updates the task and transaction state.",
+            "recovery_confirm": "Resolve"
+        },
+        "errors": {
+            "load_failed": "Failed to load tasks",
+            "load_recovery_failed": "Failed to load recovery items",
+            "load_detail_failed": "Failed to load task details",
+            "cancel_failed": "Failed to cancel task",
+            "recovery_failed": "Failed to resolve recovery item",
+            "clear_failed": "Failed to clear task records"
+        },
+        "logs": {
+            "task_line": "Task {{taskId}} · Plan {{planId}}",
+            "operation_line": "Operation {{action}} · Plugin {{pluginId}} · Version {{version}}",
+            "operator_line": "Initiator {{initiator}} · Approver {{approver}} · Executor {{provider}} · Server {{serverId}} · Instance {{instanceId}} · Generation {{generation}}",
+            "timing_line": "Started {{startedAt}} · Finished {{finishedAt}} · Updated {{updatedAt}} · Duration {{duration}}",
+            "item_prefix": "Item",
+            "item_repo": "Repo {{repoId}}",
+            "error_line": "Error [{{code}}] {{message}}{{context}}",
+            "warning_line": "Warning [{{code}}] {{message}} · Targets {{targets}}",
+            "recovery_line": "Recovery state {{state}} · Transaction {{transactionId}} · Code {{code}} · Message {{message}}",
+            "summary_line": "Result {{message}} · Stage {{stage}} · Progress {{progress}}%",
+            "copy": "Copy logs",
+            "copied": "Copied",
+            "download": "Download logs",
+            "empty": "No logs",
+            "levels": {
+                "info": "INFO",
+                "warn": "WARN",
+                "error": "ERROR",
+                "success": "OK"
+            }
+        },
+        "clear": {
+            "button": "Clear records",
+            "confirm_title": "Clear Task Records",
+            "confirm_message": "Completed, failed, and cancelled task records for the current server will be removed. Active tasks and recovery-required items are kept. This cannot be undone. Continue?",
+            "confirm_action": "Clear",
+            "success": "Cleared {{count}} task records"
+        }
     }
 }

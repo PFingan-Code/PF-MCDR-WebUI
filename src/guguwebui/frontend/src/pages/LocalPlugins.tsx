@@ -36,15 +36,26 @@ import { CodeMirrorEditor } from '../components/CodeMirrorEditor';
 import { ConfigForm, type ConfigTranslationTree, type GenericConfigObject } from '../components/ConfigForm';
 import { Modal } from '../components/Modal';
 import { NiceSelect } from '../components/NiceSelect';
+import PimTaskButton from '../components/PimTaskButton';
 import { PluginRelationModal } from '../components/PluginRelationModal';
 import { VersionSelectModal } from '../components/VersionSelectModal';
 import { ConfigFileRowSkeleton, PluginCardSkeleton } from '../components/Skeleton';
+import { usePimTasks } from '../context/PimTaskContext';
 import { useAuth } from '../hooks/useAuth';
 import api, { isCancel, unwrapData } from '../utils/api';
 import { formatEpochDate } from '../utils/format';
 
 interface PluginDescription {
   [key: string]: string;
+}
+
+interface UpdateStatusItem {
+  plugin_id?: string;
+  version_latest?: string;
+  repository?: { name_key?: string; name?: string; is_official?: boolean; repo_id?: string } | null;
+  origin_status?: string;
+  origin_label?: string | null;
+  origin_repo_id?: string | null;
 }
 
 interface PluginMetadata {
@@ -66,13 +77,6 @@ interface PluginMetadata {
   };
   origin_status?: 'verified' | 'bound' | 'inferred' | 'unknown';
   origin_label?: string;
-}
-
-interface TaskStatus {
-  status: string; // 后端返回的状态: pending|running|completed|failed
-  message: string;
-  all_messages: string[]; // 后端返回的所有消息
-  plugin_id?: string;
 }
 
 type GenericObject = GenericConfigObject;
@@ -114,18 +118,12 @@ function mergePluginSearchParams(prev: URLSearchParams, patch: PluginUrlPatch): 
 const LocalPlugins: React.FC = () => {
   const { t, i18n } = useTranslation();
   const { isAdmin } = useAuth();
+  const { trackTask, openTaskCenter } = usePimTasks();
   const [plugins, setPlugins] = useState<PluginMetadata[]>([]);
   const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<PluginTabId>('all');
-
-  // Task state
-  const [installingTaskId, setInstallingTaskId] = useState<string | null>(null);
-  const [taskProgress, setTaskProgress] = useState<TaskStatus | null>(null);
-  const [showTaskModal, setShowTaskModal] = useState(false);
-  const [operatingPluginId, setOperatingPluginId] = useState<string>('');
-  const [operationType, setOperationType] = useState<'install' | 'update' | 'uninstall'>('install');
-  const taskPollingRef = useRef(false);
 
   // Notification state
   const [showNotification, setShowNotification] = useState(false);
@@ -174,60 +172,64 @@ const LocalPlugins: React.FC = () => {
     setTimeout(() => setShowNotification(false), 3000);
   }, []);
 
-  const fetchPlugins = useCallback(async (signal?: AbortSignal) => {
+  const fetchPlugins = useCallback(async (signal?: AbortSignal, options?: { refreshUpdates?: boolean }) => {
     setLoading(true);
     try {
       const resp = await api.get('/plugins', { signal });
       const pluginList = unwrapData<{ plugins?: PluginMetadata[] }>(resp, {}).plugins || [];
+      setPlugins(pluginList);
+      setLoading(false);
 
-      // Fetch repository info for each plugin concurrently
-      const pluginsWithRepo = await Promise.all(pluginList.map(async (p: PluginMetadata) => {
-        try {
-          const repoResp = await api.get(`/plugins/${encodeURIComponent(p.id)}/repository`, { signal });
-          const repoData = unwrapData<{
-            repository?: { name_key?: string; name?: string; is_official?: boolean } | string | null;
-            origin_status?: string;
-            origin_label?: string | null;
-            origin_repo_id?: string | null;
-          } | null>(repoResp, null);
-          const repo = repoData?.repository;
-          const rawStatus = repoData?.origin_status;
+      setUpdating(true);
+      try {
+        const updateResp = await api.get('/plugins/update-status', {
+          params: options?.refreshUpdates ? { refresh: 1 } : undefined,
+          signal,
+        });
+        const updateData = unwrapData<{ items?: UpdateStatusItem[] } | null>(updateResp, null);
+        const byId = new Map<string, UpdateStatusItem>();
+        (updateData?.items || []).forEach((item) => {
+          if (item && typeof item.plugin_id === 'string') byId.set(item.plugin_id, item);
+        });
+        setPlugins((prev) => prev.map((p) => {
+          const info = byId.get(p.id);
+          if (!info) return { ...p, origin_status: 'unknown' as const };
+          const rawStatus = info.origin_status;
           const origin_status: PluginMetadata['origin_status'] =
             rawStatus === 'verified' || rawStatus === 'bound' || rawStatus === 'inferred'
               ? rawStatus
               : 'unknown';
-          const origin_label =
-            typeof repoData?.origin_label === 'string' && repoData.origin_label.trim()
-              ? repoData.origin_label
-              : undefined;
-          if (repo) {
-            const nameKey = (typeof repo === 'object' && repo.name_key) ? repo.name_key : 'custom';
-            const name = nameKey === 'official'
-              ? t('page.settings.repo.official')
-              : nameKey === 'loose_repo'
-                ? t('page.settings.repo.loose_repo')
-                : (typeof repo === 'object' && 'name' in repo && repo.name
-                  ? repo.name
-                  : t('page.settings.repo.custom'));
-            const is_official = typeof repo === 'object' && typeof repo.is_official === 'boolean' ? repo.is_official : false;
-            const repoId = typeof repoData?.origin_repo_id === 'string' && repoData.origin_repo_id.trim()
-              ? repoData.origin_repo_id.trim()
-              : undefined;
-            return { ...p, repository: { name, is_official, repo_id: repoId }, origin_status, origin_label };
-          }
-          return { ...p, origin_status, origin_label };
-        } catch (e: unknown) {
-          const err = e as { name?: string; code?: string };
-          // 忽略取消的请求错误和repo获取错误
-          if (isCancel(e) || err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
-            throw e; // 重新抛出取消错误，让外层处理
-          }
-          // Ignore repo fetch errors
+          const origin_label = typeof info.origin_label === 'string' && info.origin_label.trim()
+            ? info.origin_label
+            : undefined;
+          const repo = info.repository;
+          if (!repo) return { ...p, origin_status, origin_label };
+          const nameKey = repo.name_key || 'custom';
+          const name = nameKey === 'official'
+            ? t('page.settings.repo.official')
+            : nameKey === 'loose_repo'
+              ? t('page.settings.repo.loose_repo')
+              : (repo.name || t('page.settings.repo.custom'));
+          const repoId = typeof info.origin_repo_id === 'string' && info.origin_repo_id.trim()
+            ? info.origin_repo_id.trim()
+            : repo.repo_id;
+          return {
+            ...p,
+            version_latest: info.version_latest || p.version_latest,
+            repository: { name, is_official: !!repo.is_official, repo_id: repoId },
+            origin_status,
+            origin_label,
+          };
+        }));
+      } catch (error: unknown) {
+        const err = error as { name?: string; code?: string };
+        if (isCancel(error) || err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
+          return;
         }
-        return { ...p, origin_status: 'unknown' as const };
-      }));
-
-      setPlugins(pluginsWithRepo);
+        console.error('Failed to fetch plugin update status:', error);
+      } finally {
+        setUpdating(false);
+      }
     } catch (error: unknown) {
       const err = error as { name?: string; code?: string };
       // 忽略取消的请求错误
@@ -314,60 +316,6 @@ const LocalPlugins: React.FC = () => {
     [setSearchParams]
   );
 
-  const pollTaskStatus = useCallback(async (taskId: string) => {
-    if (taskPollingRef.current) {
-      setTimeout(() => pollTaskStatus(taskId), 1000);
-      return;
-    }
-    taskPollingRef.current = true;
-    try {
-      const resp = await api.get(`/pim/tasks/${encodeURIComponent(taskId)}`);
-      const taskInfo = unwrapData<{
-        task_info?: {
-          status?: string;
-          message?: string;
-          all_messages?: string[];
-          plugin_id?: string;
-        }
-      } | null>(resp, null)?.task_info;
-      if (taskInfo) {
-        const status: TaskStatus = {
-          status: taskInfo.status || 'running',
-          message: taskInfo.message || '',
-          all_messages: taskInfo.all_messages || [],
-          plugin_id: taskInfo.plugin_id
-        };
-        setTaskProgress(status);
-        if (status.status === 'completed' || status.status === 'failed') {
-          setInstallingTaskId(null);
-          fetchPlugins();
-          if (status.status === 'completed') {
-            notify(t('plugins.msg.operation_success', { pluginId: operatingPluginId }), 'success');
-          } else {
-            notify(t('plugins.msg.operation_failed_prefix', { pluginId: operatingPluginId, message: status.message }), 'error');
-          }
-        } else {
-          setTimeout(() => pollTaskStatus(taskId), 1000);
-        }
-      } else {
-        // 如果请求失败，继续轮询
-        setTimeout(() => pollTaskStatus(taskId), 1000);
-      }
-    } catch (error) {
-      console.error('Failed to poll task status:', error);
-      // 发生错误时继续轮询，不要立即停止
-      setTimeout(() => pollTaskStatus(taskId), 1000);
-    } finally {
-      taskPollingRef.current = false;
-    }
-  }, [fetchPlugins, operatingPluginId, notify, t]);
-
-  useEffect(() => {
-    if (installingTaskId) {
-      pollTaskStatus(installingTaskId);
-    }
-  }, [installingTaskId, pollTaskStatus]);
-
   const handleToggle = async (plugin: PluginMetadata) => {
     if (plugin.id === 'guguwebui') {
       notify(t('plugins.msg.cannot_toggle_webui'), 'error');
@@ -383,7 +331,7 @@ const LocalPlugins: React.FC = () => {
 
       if (resp.data.status === 'success') {
         notify(targetStatus ? t('plugins.msg.enable_success') : t('plugins.msg.disable_success'), 'success');
-        fetchPlugins();
+        fetchPlugins(undefined, { refreshUpdates: true });
       } else {
         notify(targetStatus
           ? t('plugins.msg.enable_failed_prefix', { message: resp.data.message })
@@ -405,7 +353,7 @@ const LocalPlugins: React.FC = () => {
       const resp = await api.post(`/plugins/${encodeURIComponent(plugin.id)}/reload`);
       if (resp.data.status === 'success') {
         notify(t('plugins.msg.reload_success'), 'success');
-        fetchPlugins();
+        fetchPlugins(undefined, { refreshUpdates: true });
       } else {
         notify(t('plugins.msg.reload_failed_prefix', { message: resp.data.message }), 'error');
       }
@@ -428,11 +376,17 @@ const LocalPlugins: React.FC = () => {
       const resp = await api.post(`/plugins/${encodeURIComponent(plugin.id)}/uninstall`);
       const taskId = unwrapData<{ task_id?: string } | null>(resp, null)?.task_id;
       if (taskId) {
-        setInstallingTaskId(taskId);
-        setOperatingPluginId(plugin.id);
-        setOperationType('uninstall');
-        setTaskProgress(null);
-        setShowTaskModal(true);
+        trackTask(taskId, {
+          onFinished: (task) => {
+            if (task.status === 'completed') {
+              notify(t('plugins.msg.operation_success', { pluginId: plugin.id }), 'success');
+            } else {
+              notify(t('plugins.msg.operation_failed_prefix', { pluginId: plugin.id, message: task.message || '' }), 'error');
+            }
+            void fetchPlugins(undefined, { refreshUpdates: true });
+          },
+        });
+        openTaskCenter(taskId);
       } else {
         notify(t('plugins.msg.uninstall_failed'), 'error');
       }
@@ -458,11 +412,17 @@ const LocalPlugins: React.FC = () => {
       );
       const taskId = unwrapData<{ task_id?: string } | null>(resp, null)?.task_id;
       if (taskId) {
-        setInstallingTaskId(taskId);
-        setOperatingPluginId(plugin.id);
-        setOperationType('update');
-        setTaskProgress(null);
-        setShowTaskModal(true);
+        trackTask(taskId, {
+          onFinished: (task) => {
+            if (task.status === 'completed') {
+              notify(t('plugins.msg.operation_success', { pluginId: plugin.id }), 'success');
+            } else {
+              notify(t('plugins.msg.operation_failed_prefix', { pluginId: plugin.id, message: task.message || '' }), 'error');
+            }
+            void fetchPlugins(undefined, { refreshUpdates: true });
+          },
+        });
+        openTaskCenter(taskId);
       } else {
         notify(t('plugins.msg.update_failed'), 'error');
       }
@@ -802,7 +762,7 @@ const LocalPlugins: React.FC = () => {
       });
       notify(t('plugins.origin.bind_success', { pluginId: bindTargetPlugin.id }), 'success');
       setShowBindModal(false);
-      fetchPlugins();
+      fetchPlugins(undefined, { refreshUpdates: true });
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } }; message?: string };
       const detail = err.response?.data?.message || err.message || '';
@@ -824,7 +784,7 @@ const LocalPlugins: React.FC = () => {
       await api.delete(`/plugins/${encodeURIComponent(bindTargetPlugin.id)}/repository`);
       notify(t('plugins.origin.unbind_success', { pluginId: bindTargetPlugin.id }), 'success');
       setShowBindModal(false);
-      fetchPlugins();
+      fetchPlugins(undefined, { refreshUpdates: true });
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } }; message?: string };
       const detail = err.response?.data?.message || err.message || '';
@@ -869,7 +829,14 @@ const LocalPlugins: React.FC = () => {
             {t('page.local_plugins.title')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {updating && (
+            <span className="hidden md:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <Loader2 size={14} className="animate-spin" />
+              {t('plugins.update_checking')}
+            </span>
+          )}
+          <PimTaskButton />
           <button
             onClick={() => setShowRelationModal(true)}
             className="flex items-center gap-2 px-4 py-2 bg-violet-50 dark:bg-violet-900/10 text-violet-600 border border-violet-200 dark:border-violet-800/50 rounded-xl hover:bg-violet-100 transition-colors shadow-sm font-semibold text-sm"
@@ -878,7 +845,7 @@ const LocalPlugins: React.FC = () => {
             {t('plugins.relation_graph')}
           </button>
           <button
-            onClick={() => fetchPlugins()}
+            onClick={() => fetchPlugins(undefined, { refreshUpdates: true })}
             className="flex items-center gap-2 px-4 py-2 bg-blue-50 dark:bg-blue-900/10 text-blue-600 border border-blue-200 dark:border-blue-800/50 rounded-xl hover:bg-blue-100 transition-colors shadow-sm font-semibold text-sm"
           >
             <RotateCw size={18} />
@@ -994,46 +961,6 @@ const LocalPlugins: React.FC = () => {
                 ? 'bg-rose-500 hover:bg-rose-600 shadow-rose-500/20'
                 : 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/20'
                 }`}
-            >
-              {t('common.confirm')}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Task Progress Modal */}
-      <Modal
-        isOpen={showTaskModal}
-        onClose={() => !installingTaskId && setShowTaskModal(false)}
-        title={t(`plugins.install_modal.${operationType}_progress`) + operatingPluginId}
-      >
-        <div className="space-y-6">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-slate-600 dark:text-slate-400">
-              {taskProgress && (taskProgress.status === 'completed' || taskProgress.status === 'failed') ? t('plugins.install_modal.completed') : t('plugins.install_modal.processing')}
-            </span>
-            {taskProgress && (taskProgress.status === 'completed' || taskProgress.status === 'failed') && (
-              <span className={`text-sm font-bold ${taskProgress.status === 'completed' ? 'text-emerald-500' : 'text-rose-500'}`}>
-                {taskProgress.status === 'completed' ? t('common.success') : t('common.failed')}
-              </span>
-            )}
-          </div>
-
-          <div className="bg-slate-950 rounded-2xl p-4 font-mono text-xs text-slate-300 h-64 overflow-y-auto space-y-1 custom-scrollbar">
-            {taskProgress && taskProgress.all_messages.length > 0 ? (
-              taskProgress.all_messages.map((line, i) => (
-                <div key={i} className="break-all whitespace-pre-wrap">{line}</div>
-              ))
-            ) : (
-              <div className="text-slate-500 animate-pulse">{t('plugins.install_modal.waiting_logs')}</div>
-            )}
-          </div>
-
-          <div className="flex justify-end pt-2">
-            <button
-              disabled={!!installingTaskId}
-              onClick={() => setShowTaskModal(false)}
-              className="px-6 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 rounded-xl transition-colors font-semibold"
             >
               {t('common.confirm')}
             </button>

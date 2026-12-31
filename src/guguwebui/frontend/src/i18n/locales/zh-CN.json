@@ -210,7 +210,8 @@
             "updating": "正在更新...",
             "success": "更新指令已发送，插件将自动重启",
             "failed": "更新失败"
-        }
+        },
+        "update_checking": "正在检查来源与更新..."
     },
     "page": {
         "404": {
@@ -891,7 +892,9 @@
                 "external_version": "外部版本 {{version}}",
                 "bundle_version": "随包版本 {{version}}",
                 "recovery_required_tip": "存在待处理的人工恢复项，请先处理后再执行插件变更。",
-                "read_only_tip": "当前 PIM 处于只读状态，请检查外部插件版本或连接状态。"
+                "read_only_tip": "当前 PIM 处于只读状态，请检查外部插件版本或连接状态。",
+                "health_line": "PIM 连接健康状态：{{health}}",
+                "reason_line": "原因：{{reason}}"
             },
             "totp": {
                 "title": "两步验证",
@@ -1393,5 +1396,221 @@
         "system": "跟随系统",
         "dark": "深色",
         "light": "浅色"
+    },
+    "pim_tasks": {
+        "button": {
+            "title": "任务中心",
+            "idle": "空闲",
+            "running_single": "运行中 · {{progress}}%",
+            "running_many": "运行中 {{count}} · {{progress}}%",
+            "running_single_plain": "运行中",
+            "running_many_plain": "运行中 {{count}}",
+            "recovery": "需恢复 {{count}}",
+            "failed": "失败 {{count}}"
+        },
+        "drawer": {
+            "title": "任务中心",
+            "subtitle": "共 {{count}} 条任务",
+            "mark_all_read": "全部已读"
+        },
+        "filters": {
+            "all": "全部",
+            "active": "进行中",
+            "failed": "失败",
+            "recovery": "需恢复"
+        },
+        "stages": {
+            "queued": "排队中",
+            "preparing": "准备中",
+            "applying": "应用中",
+            "verifying": "验证中",
+            "succeeded": "操作完成",
+            "blocked": "已阻止",
+            "cancelled": "已取消",
+            "failed": "操作失败",
+            "rolling_back": "回滚中",
+            "rolled_back": "已回滚",
+            "recovery_required": "需要人工恢复"
+        },
+        "actions": {
+            "install": "安装",
+            "update": "更新",
+            "uninstall": "卸载",
+            "enable": "启用",
+            "disable": "禁用",
+            "reload": "重载"
+        },
+        "item_actions": {
+            "install": "安装",
+            "replace": "替换",
+            "downgrade": "降级",
+            "disable": "禁用",
+            "enable": "启用",
+            "quarantine": "移入隔离区",
+            "reload": "重载",
+            "restart": "重启"
+        },
+        "item_statuses": {
+            "pending": "等待中",
+            "running": "处理中",
+            "succeeded": "成功",
+            "failed": "失败",
+            "skipped": "已跳过",
+            "rolled_back": "已回滚"
+        },
+        "events": {
+            "queued": "排队中",
+            "preparing": "准备中",
+            "prepared": "准备完成",
+            "cancel_requested": "已请求取消",
+            "cancelled": "已取消",
+            "locked": "已取得写入锁",
+            "backup_done": "备份完成",
+            "applying": "应用中",
+            "item_started": "开始处理插件",
+            "item_done": "插件处理完成",
+            "item_failed": "插件处理失败",
+            "applied": "应用完成",
+            "verifying": "验证中",
+            "verified": "验证完成",
+            "committing": "提交中",
+            "succeeded": "操作完成",
+            "failed": "操作失败",
+            "rolling_back": "回滚中",
+            "rolled_back": "已回滚",
+            "recovery_started": "开始恢复",
+            "recovered": "已恢复",
+            "recovery_required": "需要人工恢复",
+            "recovery_resolved": "恢复项已处理",
+            "warning": "警告"
+        },
+        "messages": {
+            "waiting": "等待 PIM 返回任务状态..."
+        },
+        "unknown": "未知",
+        "list": {
+            "empty": "暂无任务记录",
+            "warnings": "{{count}} 条警告",
+            "unread": "未读"
+        },
+        "detail": {
+            "title": "任务详情",
+            "back": "返回任务列表",
+            "cancel_task": "取消任务",
+            "error_title": "错误信息",
+            "copy": "复制错误",
+            "task_id": "任务 ID",
+            "plan_id": "计划 ID",
+            "started_at": "开始时间",
+            "finished_at": "结束时间",
+            "updated_at": "更新时间",
+            "executor": "执行方",
+            "operator": "发起 / 批准",
+            "items_title": "逐项结果（{{count}}）",
+            "no_items": "没有逐项结果",
+            "warnings_title": "警告（{{count}}）",
+            "events_title": "事件时间线（{{count}}）",
+            "live": "实时更新中",
+            "waiting_events": "等待新事件...",
+            "no_events": "暂无事件",
+            "messages_title": "处理日志",
+            "item_error_line": "插件 {{pluginId}}：{{message}}",
+            "warning_prefix": "警告：",
+            "logs_title": "处理日志（{{count}} 条）"
+        },
+        "recovery": {
+            "title": "待处理恢复项",
+            "hidden": "另有 {{count}} 项当前账号无权查看",
+            "state_line": "恢复状态：{{state}}",
+            "instructions_title": "处理建议",
+            "entries_title": "文件与运行状态",
+            "backup_state": "备份：{{present}} · 匹配：{{matches}}",
+            "yes": "是",
+            "no": "否",
+            "backup_summary": "备份 {{matched}}/{{count}} 匹配（缺失 {{missing}}）",
+            "quarantine_summary": "隔离区 {{matched}}/{{count}} 匹配（缺失 {{missing}}）",
+            "staging_present": "存在暂存残留文件",
+            "admin_only": "仅管理员可处理恢复项",
+            "actions": {
+                "mark_resolved": "标记为已处理",
+                "cleanup_only": "仅清理残留",
+                "cancel_unchanged": "取消未变更项"
+            },
+            "states": {
+                "none": "无",
+                "pending": "待处理",
+                "completed": "已完成",
+                "failed": "失败",
+                "resolved": "已处理"
+            },
+            "classifications": {
+                "uncertain": "状态不确定",
+                "partial_change": "部分变更",
+                "unchanged_cancellable": "未变更可取消",
+                "committed_cleanup": "已提交仅需清理",
+                "no_transaction": "无写前事务"
+            },
+            "instructions": {
+                "stop_server_check_files": "请停止服务器并核对插件文件",
+                "verify_plugin_files": "核对插件文件版本与指纹",
+                "compare_fingerprints": "对比当前文件与备份/隔离区指纹",
+                "backup_available_for_restore": "可从备份恢复旧文件",
+                "do_not_assume_success": "不要假定操作已成功",
+                "safe_to_cancel_unchanged": "现场未变更，可安全取消",
+                "cleanup_only_after_verify": "确认现场后仅清理残留",
+                "mark_resolved_after_check": "人工核对后再标记为已处理"
+            },
+            "uncertain_reasons": {
+                "file_state": "文件状态不确定",
+                "backup_mismatch": "备份不匹配",
+                "quarantine_mismatch": "隔离区不匹配",
+                "runtime": "运行时状态不确定"
+            }
+        },
+        "confirm": {
+            "cancel_title": "取消任务",
+            "cancel_message": "确定要取消对插件 {{pluginId}} 的{{action}}任务吗？已开始写入的任务会在安全检查点停止，不会强制中断。",
+            "cancel_confirm": "确认取消",
+            "recovery_title": "处理恢复项",
+            "recovery_message": "将对插件 {{pluginId}}（{{classification}}）执行“{{action}}”。请确认已完成人工核对，此操作会更新任务与事务状态。",
+            "recovery_confirm": "确认处理"
+        },
+        "errors": {
+            "load_failed": "加载任务列表失败",
+            "load_recovery_failed": "加载恢复项失败",
+            "load_detail_failed": "加载任务详情失败",
+            "cancel_failed": "取消任务失败",
+            "recovery_failed": "处理恢复项失败",
+            "clear_failed": "清除任务记录失败"
+        },
+        "logs": {
+            "task_line": "任务 {{taskId}} · 计划 {{planId}}",
+            "operation_line": "操作 {{action}} · 插件 {{pluginId}} · 版本 {{version}}",
+            "operator_line": "发起人 {{initiator}} · 批准人 {{approver}} · 执行方 {{provider}} · 服务器 {{serverId}} · 实例 {{instanceId}} · 代次 {{generation}}",
+            "timing_line": "开始 {{startedAt}} · 结束 {{finishedAt}} · 更新 {{updatedAt}} · 耗时 {{duration}}",
+            "item_prefix": "处理项",
+            "item_repo": "仓库 {{repoId}}",
+            "error_line": "错误 [{{code}}] {{message}}{{context}}",
+            "warning_line": "警告 [{{code}}] {{message}} · 影响对象 {{targets}}",
+            "recovery_line": "恢复状态 {{state}} · 事务 {{transactionId}} · 代码 {{code}} · 说明 {{message}}",
+            "summary_line": "结果 {{message}} · 阶段 {{stage}} · 进度 {{progress}}%",
+            "copy": "复制日志",
+            "copied": "已复制",
+            "download": "下载日志",
+            "empty": "暂无日志",
+            "levels": {
+                "info": "信息",
+                "warn": "警告",
+                "error": "错误",
+                "success": "成功"
+            }
+        },
+        "clear": {
+            "button": "清除记录",
+            "confirm_title": "清除任务记录",
+            "confirm_message": "将清除当前服务器下已完成、失败、取消等历史任务记录，进行中的任务和待恢复项会保留。此操作不可撤销，确定继续吗？",
+            "confirm_action": "确认清除",
+            "success": "已清除 {{count}} 条历史任务记录"
+        }
     }
 }

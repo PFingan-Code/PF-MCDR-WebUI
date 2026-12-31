@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { ModsPageSkeleton, ServerStatusPageSkeleton } from './components/PageSkeletons'
+import PimTaskDrawer from './components/PimTaskDrawer'
+import { PimTaskProvider } from './context/PimTaskContext'
 import { useAuth } from './hooks/useAuth'
 
 // 路由级懒加载，将各页面拆成独立 chunk，减小主包体积
@@ -78,8 +80,24 @@ function AppContent() {
                     <Route path="/status" element={<ServerStatus />} />
                     <Route path="/mcdr" element={<MCDRConfig />} />
                     <Route path="/mc" element={<MCConfig />} />
-                    <Route path="/plugins" element={<LocalPlugins />} />
-                    <Route path="/online-plugins" element={<OnlinePlugins />} />
+                    <Route
+                      path="/plugins"
+                      element={(
+                        <PimTaskProvider>
+                          <LocalPlugins />
+                          <PimTaskDrawer />
+                        </PimTaskProvider>
+                      )}
+                    />
+                    <Route
+                      path="/online-plugins"
+                      element={(
+                        <PimTaskProvider>
+                          <OnlinePlugins />
+                          <PimTaskDrawer />
+                        </PimTaskProvider>
+                      )}
+                    />
                     <Route path="/terminal" element={<Terminal />} />
                     <Route path="/chat" element={<Chat />} />
                     <Route path="/settings" element={<Settings />} />

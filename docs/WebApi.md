@@ -348,16 +348,32 @@ SPA 由前端路由处理。
 
 ### GET /api/plugins — 已安装插件列表
 
-- 权限：登录。`data.plugins`：完整元数据数组（含 id/name/version/
+- 权限：登录。`data.plugins`：完整本地元数据数组（含 id/name/version/
   status/author/link/dependencies/repository/图标等，由
   `PluginService.get_plugins_list` 提供）。
-- `version_latest` 用于旧版“可更新”提示：来源优先级为 PIM 来源记录
-  （已验证）> 管理员手动绑定 > 自动推断 > 已配置来源顺序
-  `official` → `pf` → 自定义；只取该来源**允许安装且兼容宿主的最新稳定版本**
-  （跳过预发布与不兼容版本；简化目录按版本号比较）。来源仅浏览、找不到或没有
-  可用版本时保持当前版本，行为与旧版一致；目录读取使用 TTL 缓存并在必要时刷新，
-  不执行安装/写入操作。
+- 只读取本地插件元数据并立即返回，不访问 PIM 清单/仓库或网络；`version_latest`
+  为当前版本占位、`repository` 为 `null`，页面应再调用下方
+  `GET /api/plugins/update-status` 异步合并来源与更新信息。
 - 单项请用子资源（见下），**无 `plugin_id` 查询参数**。
+
+### GET /api/plugins/update-status — 本地插件来源与更新状态（批量）
+
+- 权限：登录。query 只接受 `refresh`（可选布尔，`1/true` 绕过缓存）与
+  `serverId`；未知/重复/非法参数 → **422** `invalid_query` 或
+  `validation_error`。
+- 一次批量返回所有本地插件的来源与最新版本，避免本地插件页 N+1 查询：
+  `data = {items: [{plugin_id, version_latest, repository, origin_status,
+  origin_label, origin_repo_id}], checked_at, cached}`；`repository` 为
+  `{repo_id, is_official, name_key, name}`（不返回 `url`），无来源时为 `null`。
+- 来源优先级与 `GET /api/plugins/{plugin_id}/repository` 一致（已验证 >
+  手动绑定 > 自动推断 > 已配置来源顺序 `official` → `pf` → 自定义）；
+  `version_latest` 只取该来源**允许安装且兼容宿主的最新稳定版本**（跳过预发布与
+  不兼容版本；简化目录按版本号比较），找不到时保持当前版本。
+- 后端合并为一次 PIM 清单扫描、一次绑定读取与按来源批量推断/版本查询，结果在
+  进程内缓存 45 秒（`cached: true`）；安装/更新/卸载/启停/重载与来源绑定/
+  解绑会立即失效缓存，`refresh=1` 可强制重算。
+- 配置非法 → **503** `repository_config_invalid`；PIM 不可用 → **503**
+  `pim_unavailable`。
 
 ### GET /api/plugins/{plugin_id} — 单个插件
 
@@ -497,24 +513,76 @@ SPA 由前端路由处理。
   - 指定来源中无该插件/版本或来源不可达且无缓存 → 返回 `[]`；
   - 配置非法 → **503** `repository_config_invalid`；PIM 不可用 → **503**
     `pim_unavailable`。
+- `GET /api/pim/tasks`（登录；query 只接受 `limit` 1–200 默认 50、`offset`
+  ≥0 默认 0、`plugin_id`、`stage`（PIM 阶段枚举）、`active` 布尔与
+  `serverId`）：`data = {items, total, offset, limit, active}`，`items` 为任务
+  投影（不含 `events`，其余结构化字段同下）。`active=1` 时按
+  `queued/preparing/applying/verifying/rolling_back` 逐阶段取活跃任务，按
+  `started_at` 倒序合并后分页；否则调用 PIM `list_history` 支持分页与
+  插件/阶段过滤。非法参数 → **422** `validation_error`；PIM 不可用 → **503**
+  `pim_unavailable`；PIM 错误按 `task_not_found` 404、权限/跨服 403 等映射。
 - `GET /api/pim/tasks/{task_id}`（登录；query 只接受 `serverId`）：
-  `data.task_info` 为旧版任务投影：
-  `{id, plugin_id, action, status, stage, progress, message, start_time,
-  end_time, access_time, all_messages, error_messages}`。
-  - `status` 只有三种值：引擎任务真实 `succeeded` 映射 `completed`；
-    `queued/preparing/applying/verifying/rolling_back` 映射 `running`；其余
-    终态（失败、回滚、取消、阻断等）映射 `failed`；
-  - 阶段、事件与错误码（含 `github_rate_limited`、`github_digest_missing`、
-    `github_asset_ambiguous`、`replace_failed`、`plan_stale`、
-    `recovery_required`、`writer_busy` 等）会转为可读中文 `message` 与
-    `all_messages` 行（含逐项错误与警告）；`error_messages` 仍列出主错误码与
-    条目错误码（`<plugin_id>: <code>`）；不返回路径、仓库地址、令牌或任意异常
-    文本；
+  `data.task_info` 为兼容旧版并透传 PIM 结构的任务投影：
+  `{id, plugin_id, action, status, stage, stage_label, active, progress,
+  message, start_time, end_time, access_time, all_messages, error_messages,
+  plan_id, version, event_seq, started_at, finished_at, updated_at,
+  initiator, approver, executor, items, warnings, error, recovery, events}`。
+  - 兼容旧字段：`status` 只有三种值（真实 `succeeded` 映射 `completed`；
+    `queued/preparing/applying/verifying/rolling_back` 映射 `running`；其余终态
+    映射 `failed`）；`message`、`all_messages`、`error_messages` 仍按旧格式
+    输出可读中文行与错误码列表，不返回路径、仓库地址、令牌或任意异常文本；
+  - 结构化字段（透传 PIM 白名单快照与事件）：`stage_label` 为中文阶段标签，
+    `active` 表示是否处于活跃阶段；`items` 为逐项结果
+    `{plugin_id, action, status, from_version, to_version, repo_id, sha256,
+    error}`；`warnings` 为 `{code, message, plugin_id?, plugin_ids?,
+    repo_id?}`；`error` 为 `{code, message, stage?, plugin_id?,
+    item_index?}`；`recovery` 为 `{state, transaction_id, code, message}`；
+    `events` 为 `{seq, at, stage, stage_label, code, label, message,
+    plugin_id?, item_index?, progress?}`；`initiator/approver/executor` 为
+    PIM 白名单主体与执行方信息；
   - 不存在、或不是 PIM 2 引擎任务（例如旧安装器任务 ID）→ **404**
-    `task_not_found`。
+    `task_not_found`；跨服/跨主体 → **403** `cross_server` /
+    `cross_subject`。
   - `GET /api/pim/tasks/bootstrap-{suffix}` 为隐藏的管理员路由（不进入
     OpenAPI），查询当前 WebUI 生命周期内最近 16 条、30 分钟内的成功
     bootstrap 安装任务；不存在 → **404** `task_not_found`。
+- `POST /api/pim/tasks/{task_id}/cancel`（管理员；query 只接受 `serverId`；
+  body 为空、`{}` 或 `null`，未知字段 → **422** `validation_error`）：调用
+  PIM `cancel_task` 请求取消任务（排队/准备阶段直接取消，写入阶段在安全检查点
+  停止，不会强杀），返回 `data.task_info`（同任务投影，不含事件）。写审计
+  `pim.cancel_task`（成功/失败均记录 `task_id`、`plugin_id`、`action`、
+  `server_id`、结果与错误码）。错误：不存在 → **404** `task_not_found`；
+  终态/不可取消 → **409** `task_terminal` / `task_not_cancellable`；
+  权限/跨服 → **403**；PIM 不可用 → **503** `pim_unavailable`。
+- `DELETE /api/pim/tasks`（管理员；query 只接受 `serverId`）：清除当前管理员、当前服务器下已结束的历史任务记录及其事件与已完成事务，返回 `data = {cleared, remaining}`；进行中的任务、`recovery_required` 任务及其关联事务会保留，避免破坏人工恢复现场。写审计 `pim.clear_tasks`（含 `server_id`、`cleared`、`remaining` 与结果，不含敏感数据）。PIM 不可用或外部提供方缺少 `clear_history` 能力 → **503** `pim_unavailable`。
+- `GET /api/pim/tasks/{task_id}/events`（登录；query 只接受 `after_seq` ≥0
+  默认 0、`limit` 1–200 默认 200、`wait` 0–10 秒默认 0 与 `serverId`）：调用
+  PIM `wait_task_events` 长轮询增量事件，返回
+  `data = {task_info, events, state, after_seq, event_seq}`；`task_info` 同任务
+  投影（不含 `events`），`events` 仅包含 `seq > after_seq` 的新事件（结构同
+  任务投影的 `events`），`state ∈ events|terminal|timeout`，`event_seq` 为任务
+  当前事件序号。参数非法 → **422**；不存在/权限/不可用错误映射同上。
+- `GET /api/pim/recovery`（管理员；query 只接受 `serverId`）：返回 PIM 人工
+  恢复诊断 `data = {required, items, hidden, instructions}`；`items` 为白名单
+  投影的待恢复项（含 `recovery_id`、`classification`、`plugin_id`、`error`、
+  `recovery`、`entries`、`runtime`、`uncertain_items`、`backup_summary`、
+  `quarantine_summary`、`staging_present`、`actions`、`instructions`、
+  `confirmation`），不含绝对路径或任意异常文本。外部提供方缺少恢复能力或
+  PIM 不可用 → **503** `pim_unavailable`。
+- `POST /api/pim/recovery/{recovery_id}/resolve`（管理员；query 只接受
+  `serverId`；body `{action: "mark_resolved"|"cleanup_only"|"cancel_unchanged",
+  confirmation: 64 位小写十六进制, idempotency_key?}`，未知字段/非法值 →
+  **422** `validation_error`；省略 `idempotency_key` 时服务端生成
+  `webui-*`）：调用 PIM `resolve_recovery` 确认处理恢复项，返回
+  `data = {recovery_id, action, resolved, transaction_id, required, task_info}`
+  （`task_info` 为处理后的任务投影或 `null`）。写审计
+  `pim.recovery_resolve`（记录 `recovery_id`、`action`、`server_id`、结果、
+  错误码与任务 ID，不记录 `confirmation`）。错误：不存在 → **404**
+  `recovery_not_found`；确认不匹配/无需恢复 → **409**
+  `recovery_confirmation_mismatch` / `recovery_not_required`；不允许的动作/
+  验证失败 → **400** `recovery_action_not_allowed` /
+  `recovery_verification_failed`；权限/跨服 → **403**；PIM 不可用 → **503**
+  `pim_unavailable`。
 - `GET /api/pim/status`（管理员；query 只接受 `serverId`）：在旧字段
   `pim_status: "installed"|"not_installed"` 与 `message` 基础上补充
   `provider: "embedded"|"external"|null`、`health`、`reason_code`、
@@ -823,7 +891,8 @@ send_message|set_password|logout|login|generate_code|clear_messages` 全部下�
 | `POST /api/pim/install_plugin` | `POST /api/plugins/{id}/install`（旧接口直接驱动 PIM 2 引擎，返回 `task_id`） |
 | `POST /api/pim/update_plugin` | `POST /api/plugins/{id}/update`（返回 `task_id`） |
 | `POST /api/pim/uninstall_plugin` | `POST /api/plugins/{id}/uninstall`（返回 `task_id`） |
-| `GET /api/pim/task_status?task_id=` | `GET /api/pim/tasks/{task_id}`（旧 `task_info` 投影） |
+| `GET /api/pim/task_status?task_id=` | `GET /api/pim/tasks/{task_id}`（旧 `task_info` 投影，新增结构化字段与事件） |
+| 本地插件页逐插件 `GET /api/plugins/{id}/repository` | `GET /api/plugins/update-status`（批量来源与更新状态，保留原接口兼容） |
 | `GET /api/check_pim_status` | `GET /api/pim/status` |
 | `GET /api/install_pim_plugin` | `POST /api/pim/bootstrap` |
 | `GET /api/pip/list` | `GET /api/pip/packages` |

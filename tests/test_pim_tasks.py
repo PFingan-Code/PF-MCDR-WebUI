@@ -1484,6 +1484,81 @@ def test_task_events_long_poll_subscriptions_reload_and_visibility(tmp_path):
     reloaded._invalidate()
 
 
+def test_clear_history_keeps_active_recovery_and_scopes_visibility(tmp_path):
+    host = Host(tmp_path)
+    clock = Clock()
+    api = make_api(host, make_store(host, {}, clock), clock)
+    api._ensure_engine()
+    store = TaskStore(host.state, clock=clock)
+    counter = [0]
+
+    def add(stage, *, username='admin', server_id='local'):
+        counter[0] += 1
+        task_id = 'task-' + f'{counter[0]:032x}'
+        plan_id = 'plan-' + f'{counter[0]:032x}'
+        snapshot = seed_snapshot(task_id, plan_id, stage=stage, server_id=server_id,
+                                 instance_id=api._instance_id)
+        snapshot['initiator'] = {'kind': 'web_admin', 'username': username}
+        snapshot['approver'] = {'kind': 'web_admin', 'username': username}
+        snapshot['finished_at'] = 1001 if stage in TERMINAL else None
+        snapshot['updated_at'] = 1001
+        store.create_task(snapshot, event={'code': 'queued', 'at': 1000, 'stage': 'queued'})
+        return task_id, plan_id
+
+    success_id, success_plan = add('succeeded')
+    failed_id, failed_plan = add('failed')
+    recovery_id, recovery_plan = add('recovery_required')
+    active_id, active_plan = add('applying')
+    other_user_id, other_user_plan = add('succeeded', username='other')
+    other_server_id, other_server_plan = add('succeeded', server_id='server-b')
+    blocked_commit_id, blocked_commit_plan = add('failed')
+    tx_success = 'tx-' + '1' * 32
+    tx_failed = 'tx-' + '2' * 32
+    tx_recovery = 'tx-' + '3' * 32
+    tx_blocked = 'tx-' + '4' * 32
+    for task_id, plan_id, tx_id, state in (
+        (success_id, success_plan, tx_success, 'committed'),
+        (failed_id, failed_plan, tx_failed, 'rolled_back'),
+        (recovery_id, recovery_plan, tx_recovery, 'recovery_required'),
+        (blocked_commit_id, blocked_commit_plan, tx_blocked, 'committed'),
+    ):
+        seed_transaction(host, task_id, plan_id, tx_id, entries=[], runtime=[],
+                         stop_order=[], start_order=[], original_loaded={}, state=state)
+
+    assert api._host_clear_history({'username': 'admin', 'admin': False}) == {
+        'error': 'permission_denied'}
+    assert api.clear_history() == {'error': 'permission_denied'}
+    assert api._host_clear_history(ADMIN) == {'cleared': 2, 'remaining': 3}
+
+    fresh = TaskStore(host.state, clock=clock)
+    assert fresh.get_task(success_id) is None
+    assert fresh.get_task(failed_id) is None
+    assert fresh.get_events(success_id) == [] and fresh.get_events(failed_id) == []
+    assert fresh.get_task(recovery_id) is not None
+    assert fresh.get_task(active_id) is not None
+    assert fresh.get_task(blocked_commit_id) is not None
+    assert fresh.get_task(other_user_id) is not None
+    assert fresh.get_task(other_server_id) is not None
+    assert fresh.get_transaction(tx_success) is None
+    assert fresh.get_transaction(tx_failed) is None
+    assert fresh.get_transaction(tx_recovery) is not None
+    assert fresh.get_transaction(tx_blocked) is not None
+
+    assert api._host_clear_history({'username': 'other', 'admin': True}) == {
+        'cleared': 1, 'remaining': 0}
+    assert api._host_clear_history(ADMIN, server_id='server-b') == {
+        'cleared': 1, 'remaining': 0}
+
+    with pytest.raises(TaskStoreError) as error:
+        fresh.clear_history(['bad'])
+    assert error.value.code == 'invalid_request'
+    assert normalize_task_result({'cleared': 2, 'remaining': 1}, 'clear_history', {}) == {
+        'cleared': 2, 'remaining': 1}
+    with pytest.raises(ValueError):
+        normalize_task_result({'cleared': -1, 'remaining': 0}, 'clear_history', {})
+    api._invalidate()
+
+
 def test_http_old_task_route_and_missing_external_capability(tmp_path):
     from guguwebui.dependencies.auth import get_current_admin
     from guguwebui.routers.plugin_management_router import router as plugin_router

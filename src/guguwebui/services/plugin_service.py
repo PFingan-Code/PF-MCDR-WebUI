@@ -1,12 +1,18 @@
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 from uuid import uuid4
 
 from guguwebui.constant import STATIC_PATH
 from guguwebui.PIM import PimConnectionError
-from guguwebui.PIM.pim_helper.contract import TASK_ACTIVE_STATUSES, VERSION_PATTERN
+from guguwebui.PIM.pim_helper.contract import (
+    PLUGIN_ID_PATTERN,
+    TASK_ACTIVE_STATUSES,
+    TASK_STATUSES,
+    VERSION_PATTERN,
+)
 from guguwebui.structures import BusinessException
 from guguwebui.utils.mc_util import get_plugins_info, load_plugin_info
 
@@ -219,7 +225,69 @@ def _event_message(event):
     return ' '.join(parts)
 
 
-def _project_task(task, events):
+def _project_error(error):
+    if not isinstance(error, dict) or not error.get('code'):
+        return None
+    code = error.get('code')
+    result = {'code': code, 'message': _error_message(code)}
+    for key in ('stage', 'plugin_id', 'item_index'):
+        if key in error:
+            result[key] = error.get(key)
+    return result
+
+
+def _project_item(item):
+    if not isinstance(item, dict):
+        return item
+    return {
+        'plugin_id': item.get('plugin_id'),
+        'action': item.get('action'),
+        'status': item.get('status'),
+        'from_version': item.get('from_version'),
+        'to_version': item.get('to_version'),
+        'repo_id': item.get('repo_id'),
+        'sha256': item.get('sha256'),
+        'error': _project_error(item.get('error')),
+    }
+
+
+def _project_warning(warning):
+    if not isinstance(warning, dict):
+        return warning
+    code = warning.get('code')
+    result = {'code': code, 'message': _WARNING_MESSAGES.get(code, '操作警告')}
+    for key in ('plugin_id', 'plugin_ids', 'repo_id'):
+        if key in warning:
+            result[key] = warning.get(key)
+    return result
+
+
+def _project_event(event):
+    code = event.get('code')
+    stage = event.get('stage')
+    label = (_EVENT_MESSAGES.get(code) or _STAGE_MESSAGES.get(stage)
+             or _STAGE_MESSAGES.get(code))
+    if not label:
+        label = _error_message(code) if code else '处理中'
+    result = {
+        'seq': event.get('seq'),
+        'at': event.get('at'),
+        'stage': stage,
+        'stage_label': _STAGE_MESSAGES.get(stage, stage or ''),
+        'code': code,
+        'label': label,
+        'message': _event_message(event),
+    }
+    if event.get('plugin_id') is not None:
+        result['plugin_id'] = event.get('plugin_id')
+    if event.get('item_index') is not None:
+        result['item_index'] = event.get('item_index')
+    if event.get('progress') is not None:
+        result['progress'] = event.get('progress')
+    return result
+
+
+def _project_task(task, events, include_events=True):
     stage = task.get('stage')
     status = _task_stage_status(stage)
     error = task.get('error') or {}
@@ -260,12 +328,20 @@ def _project_task(task, events):
     for warning in task.get('warnings') or []:
         if isinstance(warning, dict) and warning.get('code'):
             messages.append(f"警告：{_WARNING_MESSAGES.get(warning['code'], '操作警告')}")
+    recovery_raw = task.get('recovery') if isinstance(task.get('recovery'), dict) else {}
+    recovery_code = recovery_raw.get('code')
+    projected_events = []
+    if include_events:
+        projected_events = [_project_event(event) for event in events or []
+                            if isinstance(event, dict)]
     return {
         'id': task.get('task_id'),
         'plugin_id': task.get('plugin_id'),
         'action': task.get('action'),
         'status': status,
         'stage': stage,
+        'stage_label': _STAGE_MESSAGES.get(stage, stage or ''),
+        'active': stage in TASK_ACTIVE_STATUSES,
         'progress': task.get('progress') if isinstance(task.get('progress'), int) else 0,
         'message': message,
         'start_time': task.get('started_at'),
@@ -273,7 +349,55 @@ def _project_task(task, events):
         'access_time': task.get('updated_at'),
         'all_messages': messages,
         'error_messages': error_messages,
+        'plan_id': task.get('plan_id'),
+        'version': task.get('version'),
+        'event_seq': task.get('event_seq'),
+        'started_at': task.get('started_at'),
+        'finished_at': task.get('finished_at'),
+        'updated_at': task.get('updated_at'),
+        'initiator': task.get('initiator'),
+        'approver': task.get('approver'),
+        'executor': task.get('executor'),
+        'items': [_project_item(item) for item in task.get('items') or []],
+        'warnings': [_project_warning(item) for item in task.get('warnings') or []],
+        'error': _project_error(error),
+        'recovery': {
+            'state': recovery_raw.get('state') or 'none',
+            'transaction_id': recovery_raw.get('transaction_id'),
+            'code': recovery_code,
+            'message': _error_message(recovery_code) if recovery_code else None,
+        },
+        'events': projected_events,
     }
+
+
+def _task_error_exception(code):
+    status_map = {
+        'task_not_found': 404,
+        'recovery_not_found': 404,
+        'plugin_not_found': 404,
+        'permission_denied': 403,
+        'admin_required': 403,
+        'cross_subject': 403,
+        'cross_server': 403,
+        'task_terminal': 409,
+        'task_not_cancellable': 409,
+        'recovery_not_required': 409,
+        'recovery_confirmation_mismatch': 409,
+        'idempotency_conflict': 409,
+        'stale_executor': 409,
+        'recovery_action_not_allowed': 400,
+        'recovery_confirmation_required': 400,
+        'recovery_verification_failed': 400,
+        'invalid_request': 422,
+        'invalid_idempotency_key': 422,
+        'state_unavailable': 503,
+        'state_version_unsupported': 503,
+        'pim_unavailable': 503,
+        'writer_busy': 503,
+    }
+    return BusinessException(
+        _error_message(code), status_map.get(code, 500), code=code)
 
 
 class PluginService:
@@ -287,6 +411,10 @@ class PluginService:
         self.config_service = config_service
         self.gateway = gateway
         self.pim_bootstrap = pim_bootstrap
+        self._update_cache = None
+        self._update_cache_at = 0.0
+        self._update_lock = threading.Lock()
+        self._update_cache_ttl = 45.0
 
     @staticmethod
     def _admin_context(admin):
@@ -301,13 +429,11 @@ class PluginService:
         return loaded_metadata, unloaded_metadata, unloaded_plugins, disabled_plugins
 
     def get_plugins_list(self):
-        plugins = get_plugins_info(self.server)
-        if self.gateway is not None:
-            try:
-                self._apply_update_checks(plugins)
-            except Exception:
-                pass
-        return plugins
+        return get_plugins_info(self.server)
+
+    def _invalidate_update_cache(self):
+        self._update_cache = None
+        self._update_cache_at = 0.0
 
     def _pim_gateway(self, status=503):
         if self.gateway is None:
@@ -487,11 +613,29 @@ class PluginService:
                     mapping[plugin_id] = entry
         return mapping
 
-    def _apply_update_checks(self, plugins):
-        gateway = self.gateway
+    @staticmethod
+    def _public_repo_info(entry):
+        info = PluginService._repo_info(entry)
+        info.pop('url', None)
+        return info
+
+    def _build_update_status(self, plugins):
+        gateway = self._pim_gateway()
         entries = self._repository_entries()
+        items = []
         if not entries:
-            return
+            for plugin in plugins:
+                plugin_id = plugin.get('id')
+                if isinstance(plugin_id, str) and plugin_id:
+                    items.append({
+                        'plugin_id': plugin_id,
+                        'version_latest': plugin.get('version'),
+                        'repository': None,
+                        'origin_status': 'unknown',
+                        'origin_label': None,
+                        'origin_repo_id': None,
+                    })
+            return items
         entry_by_id = {entry['repo_id']: entry for entry in entries}
         allow_install = {}
         try:
@@ -515,7 +659,15 @@ class PluginService:
             plugin_id = plugin.get('id')
             if not isinstance(plugin_id, str) or not plugin_id:
                 continue
-            repo_id, _, entry = self._origin_from_records(
+            item = {
+                'plugin_id': plugin_id,
+                'version_latest': plugin.get('version'),
+                'repository': None,
+                'origin_status': 'unknown',
+                'origin_label': None,
+                'origin_repo_id': None,
+            }
+            repo_id, origin_status, entry = self._origin_from_records(
                 plugin_id, rows, bindings, entry_by_id)
             if entry is None:
                 if inferred is None:
@@ -523,27 +675,49 @@ class PluginService:
                 entry = inferred.get(plugin_id)
                 if entry is not None:
                     repo_id = entry['repo_id']
-            if entry is None:
-                continue
-            installable = allow_install.get(
-                repo_id, bool(entry.get('allow_install', True)))
-            if not installable:
-                continue
-            key = (repo_id, plugin_id)
-            if key not in versions_cache:
-                try:
-                    page = self._versions_all(gateway, repo_id, plugin_id)
-                except PimConnectionError as exc:
-                    raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
-                except Exception:
-                    page = {'error': 'source_unavailable'}
-                if not isinstance(page, dict) or 'error' in page:
-                    versions_cache[key] = None
-                else:
-                    versions_cache[key] = self._pick_latest_version(page.get('items') or [])
-            latest = versions_cache[key]
-            if latest:
-                plugin['version_latest'] = latest
+                    origin_status = 'inferred'
+            if entry is not None:
+                item['repository'] = self._public_repo_info(entry)
+                item['origin_status'] = origin_status or 'inferred'
+                item['origin_label'] = (
+                    entry.get('display_name') or entry.get('name') or entry['repo_id']
+                )
+                item['origin_repo_id'] = entry['repo_id']
+                installable = allow_install.get(
+                    repo_id, bool(entry.get('allow_install', True)))
+                if installable:
+                    key = (repo_id, plugin_id)
+                    if key not in versions_cache:
+                        try:
+                            page = self._versions_all(gateway, repo_id, plugin_id)
+                        except PimConnectionError as exc:
+                            raise BusinessException(
+                                str(exc), 503, code='pim_unavailable') from exc
+                        except Exception:
+                            page = {'error': 'source_unavailable'}
+                        if not isinstance(page, dict) or 'error' in page:
+                            versions_cache[key] = None
+                        else:
+                            versions_cache[key] = self._pick_latest_version(
+                                page.get('items') or [])
+                    latest = versions_cache[key]
+                    if latest:
+                        item['version_latest'] = latest
+            items.append(item)
+        return items
+
+    def get_update_status(self, force=False):
+        with self._update_lock:
+            now = time.time()
+            if (not force and self._update_cache is not None
+                    and now - self._update_cache_at < self._update_cache_ttl):
+                return {**self._update_cache, 'cached': True}
+            plugins = self.get_plugins_list()
+            items = self._build_update_status(plugins)
+            result = {'items': items, 'checked_at': int(now)}
+            self._update_cache = result
+            self._update_cache_at = now
+            return {**result, 'cached': False}
 
     @staticmethod
     def _map_online_row(row):
@@ -740,6 +914,7 @@ class PluginService:
             raise BusinessException('来源绑定失败', 500, code='pim_binding_failed')
         if 'error' in data:
             raise self._binding_error(data)
+        self._invalidate_update_cache()
         return {
             'repository': self._repo_info(entry),
             'origin_status': 'bound',
@@ -761,6 +936,7 @@ class PluginService:
             raise BusinessException('解除来源绑定失败', 500, code='pim_binding_failed')
         if 'error' in data:
             raise self._binding_error(data)
+        self._invalidate_update_cache()
         return {'plugin_id': plugin_id, 'removed': data.get('removed', 0)}
 
     def _find_plugin_repo(self, gateway, entries, plugin_id, version=None):
@@ -915,6 +1091,7 @@ class PluginService:
 
     def _install_plugin(self, plugin_id, version, repo_url, admin, server_id, repo_id=None):
         gateway = self._pim_gateway()
+        self._invalidate_update_cache()
         try:
             entries = self._repository_entries()
             selected_repo_id = self._select_repo_id(
@@ -957,6 +1134,7 @@ class PluginService:
         )
 
     def _uninstall_plugin(self, plugin_id, admin, server_id):
+        self._invalidate_update_cache()
         request = {
             'action': 'uninstall',
             'plugin_id': plugin_id,
@@ -1037,6 +1215,7 @@ class PluginService:
             return {'status': 'error', 'message': f'{failure_prefix}: {exc}'}
 
     def toggle_plugin(self, plugin_id, status, admin=None, server_id='local'):
+        self._invalidate_update_cache()
         server = self.server
         try:
             is_loaded = server.get_plugin_instance(plugin_id) is not None
@@ -1102,6 +1281,7 @@ class PluginService:
         )
 
     def reload_plugin(self, plugin_id, admin=None, server_id='local'):
+        self._invalidate_update_cache()
         return self._sync_plan_action(
             'reload', plugin_id, self._admin_context(admin), server_id,
             f'插件 {plugin_id} 已重载', f'重载插件 {plugin_id} 失败',
@@ -1135,9 +1315,164 @@ class PluginService:
                                     code=data['error'])
         tasks = {}
         for task in data.get('items') or []:
-            info = _project_task(task, [])
+            info = _project_task(task, [], include_events=False)
             tasks[info['id']] = info
         return tasks
+
+    def _history_page(self, gateway, admin, server_id, **kwargs):
+        try:
+            data = gateway.list_history(admin=admin, server_id=server_id, **kwargs)
+        except PimConnectionError as exc:
+            raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
+        if not isinstance(data, dict):
+            raise BusinessException('PIM 返回了无效的任务列表', 500, code='internal_error')
+        if 'error' in data:
+            raise _task_error_exception(data['error'])
+        return data
+
+    def list_tasks(self, admin=None, server_id='local', limit=50, offset=0,
+                   plugin_id=None, stage=None, active=False):
+        gateway = self._pim_gateway()
+        admin = self._admin_context(admin)
+        if (type(limit) is not int or not 1 <= limit <= 200
+                or type(offset) is not int or offset < 0):
+            raise BusinessException('请求参数无效', 422, code='validation_error')
+        if stage is not None and stage not in TASK_STATUSES:
+            raise BusinessException('阶段参数无效', 422, code='validation_error')
+        if plugin_id is not None and (
+                not isinstance(plugin_id, str) or not PLUGIN_ID_PATTERN.fullmatch(plugin_id)):
+            raise BusinessException('插件 ID 无效', 422, code='validation_error')
+        if active:
+            stages = [stage] if stage is not None else list(TASK_ACTIVE_STATUSES)
+            if stage is not None and stage not in TASK_ACTIVE_STATUSES:
+                stages = []
+            rows = []
+            for current in stages:
+                data = self._history_page(
+                    gateway, admin, server_id, offset=0, limit=200,
+                    stage=current, plugin_id=plugin_id)
+                rows.extend(item for item in data.get('items') or []
+                            if isinstance(item, dict))
+            rows.sort(key=lambda item: (item.get('started_at') or 0,
+                                        item.get('task_id') or ''), reverse=True)
+            total = len(rows)
+            page = rows[offset:offset + limit]
+        else:
+            data = self._history_page(
+                gateway, admin, server_id, offset=offset, limit=limit,
+                stage=stage, plugin_id=plugin_id)
+            page = [item for item in data.get('items') or [] if isinstance(item, dict)]
+            total = data.get('total', len(page))
+            if type(total) is not int:
+                total = len(page)
+        return {
+            'items': [_project_task(task, [], include_events=False) for task in page],
+            'total': total,
+            'offset': offset,
+            'limit': limit,
+            'active': bool(active),
+        }
+
+    def clear_task_history(self, admin=None, server_id='local'):
+        gateway = self._pim_gateway()
+        admin = self._admin_context(admin)
+        try:
+            data = gateway.clear_history(admin=admin, server_id=server_id)
+        except PimConnectionError as exc:
+            raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
+        if not isinstance(data, dict):
+            raise BusinessException('PIM 返回了无效的清除结果', 500, code='internal_error')
+        if 'error' in data:
+            raise _task_error_exception(data['error'])
+        cleared = data.get('cleared')
+        remaining = data.get('remaining')
+        if type(cleared) is not int or cleared < 0 or type(remaining) is not int or remaining < 0:
+            raise BusinessException('PIM 返回了无效的清除结果', 500, code='internal_error')
+        return {'cleared': cleared, 'remaining': remaining}
+
+    def cancel_task(self, task_id, admin=None, server_id='local'):
+        gateway = self._pim_gateway()
+        admin = self._admin_context(admin)
+        try:
+            data = gateway.cancel_task(task_id, admin=admin, server_id=server_id)
+        except PimConnectionError as exc:
+            raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
+        if not isinstance(data, dict):
+            raise BusinessException('PIM 返回了无效的任务', 500, code='internal_error')
+        if 'error' in data:
+            raise _task_error_exception(data['error'])
+        task = data.get('task')
+        if not isinstance(task, dict):
+            raise BusinessException('PIM 返回了无效的任务', 500, code='internal_error')
+        return _project_task(task, [], include_events=False)
+
+    def get_task_events(self, task_id, admin=None, server_id='local',
+                        after_seq=0, limit=200, wait=0.0):
+        gateway = self._pim_gateway()
+        admin = self._admin_context(admin)
+        if (type(after_seq) is not int or after_seq < 0
+                or type(limit) is not int or not 1 <= limit <= 200):
+            raise BusinessException('请求参数无效', 422, code='validation_error')
+        if not isinstance(wait, (int, float)) or not 0 <= float(wait) <= 25:
+            raise BusinessException('请求参数无效', 422, code='validation_error')
+        try:
+            data = gateway.wait_task_events(
+                task_id, after_seq=after_seq, limit=limit, wait=float(wait),
+                admin=admin, server_id=server_id)
+        except PimConnectionError as exc:
+            raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
+        if not isinstance(data, dict):
+            raise BusinessException('PIM 返回了无效的任务事件', 500, code='internal_error')
+        if 'error' in data:
+            raise _task_error_exception(data['error'])
+        task = data.get('task') if isinstance(data.get('task'), dict) else {}
+        events = data.get('events') if isinstance(data.get('events'), list) else []
+        event_dicts = [event for event in events if isinstance(event, dict)]
+        return {
+            'task_info': _project_task(task, event_dicts, include_events=False),
+            'events': [_project_event(event) for event in event_dicts],
+            'state': data.get('state') or 'timeout',
+            'after_seq': after_seq,
+            'event_seq': task.get('event_seq'),
+        }
+
+    def get_recovery(self, admin=None, server_id='local'):
+        gateway = self._pim_gateway()
+        admin = self._admin_context(admin)
+        try:
+            data = gateway.get_recovery(admin=admin, server_id=server_id)
+        except PimConnectionError as exc:
+            raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
+        if not isinstance(data, dict):
+            raise BusinessException('PIM 返回了无效的恢复信息', 500, code='internal_error')
+        if 'error' in data:
+            raise _task_error_exception(data['error'])
+        return data
+
+    def resolve_recovery(self, recovery_id, action, confirmation,
+                         idempotency_key=None, admin=None, server_id='local'):
+        gateway = self._pim_gateway()
+        admin = self._admin_context(admin)
+        if not isinstance(idempotency_key, str) or not idempotency_key:
+            idempotency_key = 'webui-' + uuid4().hex
+        try:
+            data = gateway.resolve_recovery(
+                recovery_id, action, confirmation, idempotency_key,
+                admin=admin, server_id=server_id)
+        except PimConnectionError as exc:
+            raise BusinessException(str(exc), 503, code='pim_unavailable') from exc
+        if not isinstance(data, dict):
+            raise BusinessException('PIM 返回了无效的恢复结果', 500, code='internal_error')
+        if 'error' in data:
+            raise _task_error_exception(data['error'])
+        task = data.get('task')
+        result = {key: data.get(key) for key in
+                  ('recovery_id', 'action', 'resolved', 'transaction_id', 'required')}
+        result['task_info'] = (
+            _project_task(task, [], include_events=False)
+            if isinstance(task, dict) else None
+        )
+        return result
 
     def get_languages(self):
         """获取支持的语言列表"""
